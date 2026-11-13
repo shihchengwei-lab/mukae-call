@@ -2,6 +2,14 @@ package dev.pixelprobe;
 
 public final class Pcm {
     private Pcm() {}
+    /** Three one-second tones separated by one second of digital silence. */
+    public static byte[] testTone(boolean repeat) {
+        byte[] tone = tone(0, 8000, 8000);
+        if (!repeat) return tone;
+        byte[] sequence = new byte[80000];
+        for (int i = 0; i < 3; i++) System.arraycopy(tone, 0, sequence, i * 32000, tone.length);
+        return sequence;
+    }
     /** 440 Hz, -24 dBFS peak, short ramp. 8 kHz mono signed PCM16 little-endian. */
     public static byte[] tone(int sampleOffset, int count, int totalSamples) {
         byte[] data = new byte[count * 2];

@@ -1,5 +1,11 @@
 # 來源與證據界線（2026-11-13）
 
+## 本次實機證據更新
+
+Pixel 10 Pro／Android 17 已以 USB ADB shell 驗證核心雙向音訊，見 [DEVICE_RESULTS.local.md](DEVICE_RESULTS.local.md)。本文件以下的來源閱讀不能代替實機驗收；完整 G3、Shizuku APK 及其他路由仍待驗證。
+
+本輪新增 AOSP ContextImpl 與 AudioRecord 對照：createPackageContext 承襲 operation package，已由真機 attribution 診斷確認原探針不一致；改用 shell LoadedApk 建立獨立 Context 後重測成功。來源與限制詳見實機紀錄。
+
 ## 已讀來源
 
 - AOSP Android 16 QPR2 AudioManager / AudioRecord / AudioTrack：

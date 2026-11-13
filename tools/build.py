@@ -27,8 +27,9 @@ def build():
  testclasses = ROOT / 'build/testclasses'
  if testclasses.exists(): shutil.rmtree(testclasses)
  testclasses.mkdir(exist_ok=True)
- run([java, '-jar', str(TOOLS/'ecj.jar'), '-8', '-cp', str(classes), '-d', str(testclasses), str(ROOT/'tests/CoreTest.java')])
- run([java, '-cp', str(classes)+(';' if sys.platform=='win32' else ':')+str(testclasses), 'CoreTest'])
+ run([java, '-jar', str(TOOLS/'ecj.jar'), '-8', '-cp', str(classes), '-d', str(testclasses), *sorted(str(p) for p in (ROOT/'tests').glob('*.java'))])
+ for suite in ('CoreTest', 'dev.pixelprobe.LifecycleTest'):
+  run([java, '-cp', str(classes)+(';' if sys.platform=='win32' else ':')+str(testclasses), suite])
  dex = ROOT/'build/dex'
  if dex.exists(): shutil.rmtree(dex)
  dex.mkdir(exist_ok=True)

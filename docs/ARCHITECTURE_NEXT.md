@@ -1,4 +1,4 @@
-# 後續實作規格：可替換的電話 Agent（交接修訂 2）
+# 後續實作規格：可替換的電話 Agent（交接修訂 3）
 
 日期：2026-11-13。**本文件是後續設計與驗收要求，不是已完成的能力清單。**
 
@@ -6,9 +6,9 @@
 
 ## 0. 第一件事仍是真機雙向驗證
 
-先按 CODEX_HANDOFF.md 跑 G1–G3；不先寫完整 App、接模型或做日文對話。探針的 `capture_bytes`、`inject_bytes`、能力旗標及成功返回不能取代遠端實際聽見與來源排除。
+2026-11-13 已在 Pixel 10 Pro／Android 17 的 USB ADB shell 受控通話中驗證核心雙向音訊，詳見 DEVICE_RESULTS.local.md。先補齊 PLAN.md 的 G3 停止與清理驗收，再做最小 App；Shizuku 環境需重新驗證。不先接模型或做日文對話。探針的 `capture_bytes`、`inject_bytes`、能力旗標及成功返回不能取代遠端實際聽見與來源排除。
 
-後續架構以接口為邊界，不假設 Pixel 10 Pro、特定 Android build、Shizuku 或某模型 SDK 已通過。若第一階段失敗，回報失敗在哪一層；不自動 root、調 appops、改角色或繞過拒絕。
+後續架構以接口為邊界，不將這次 Pixel／Android build 的 USB 結果泛化至其他版本、Shizuku 或模型 SDK。若後續重測失敗，回報失敗在哪一層；不自動 root、調 appops、改角色或繞過拒絕。
 
 ## 1. 模組邊界與最小契約
 

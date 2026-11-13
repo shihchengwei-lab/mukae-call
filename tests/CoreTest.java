@@ -17,6 +17,16 @@ public final class CoreTest {
   rejects("diagnose","--consenting-test-call"); rejects("capture","--consenting-test-call","--consenting-test-call");
   rejects("capture","--consenting-test-call","--seconds","2","--seconds","3");
   byte[] tone=Pcm.tone(0,8000,8000);
+  rejects("capture","--repeat-tone","--seconds","8","--consenting-test-call");
+  rejects("inject","--repeat-tone","--seconds","6","--consenting-test-call");
+  rejects("inject","--repeat-tone","--repeat-tone","--seconds","8","--consenting-test-call");
+  check(ProbeOptions.parse(new String[]{"inject","--repeat-tone","--seconds","8","--consenting-test-call"}).repeatTone);
+  byte[] repeated=Pcm.testTone(true);
+  check(repeated.length==80000);
+  for(int segment=0;segment<5;segment++) {
+   byte[] part=java.util.Arrays.copyOfRange(repeated,segment*16000,(segment+1)*16000);
+   check((segment%2==0) ? Pcm.peak(part,part.length)>1900 : Pcm.peak(part,part.length)==0);
+  }
   check(tone.length==16000); check(Pcm.peak(tone,tone.length)<=2000); check(Pcm.peak(tone,tone.length)>1900);
   check(tone[0]==0 && tone[1]==0 && tone[15998]==0 && tone[15999]==0);
   check(Pcm.peak(new byte[]{0,-128},2)==32768);

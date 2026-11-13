@@ -11,6 +11,7 @@ Android release / SDK：
 | 檢查 | 結果（pass / fail / 未執行） | 證據與限制 |
 |---|---|---|
 | shell uid 2000 | | |
+| 音訊 attribution uid／package 一致 | | |
 | CALL_AUDIO_INTERCEPTION | | |
 | interception API | | |
 | 下行確實來自遠端 | | |
@@ -23,6 +24,7 @@ Android release / SDK：
 | 正常人聲恢復 | | |
 | 重複執行 | | |
 | 硬逾時/中斷 | | |
+| 手機 JAR 移除與不存在讀回 | | |
 
 錯誤（移除個資）：
 下一個最小步驟：

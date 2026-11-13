@@ -9,29 +9,27 @@ import java.util.Arrays;
  */
 public final class Main {
     private static final String PERMISSION = "android.permission.CALL_AUDIO_INTERCEPTION";
-    private static Object record, track;
-    private static volatile boolean complete;
+    private static final AudioResources AUDIO = new AudioResources(Main::event);
     private static final int RATE = 8000;
+    private static final long START_NANOS = System.nanoTime();
 
     public static void main(String[] args) {
         final ProbeOptions options;
         try { options = ProbeOptions.parse(args); }
         catch (RuntimeException e) { event("invalid_arguments", e.getMessage()); System.exit(2); return; }
         // Hard cap covers vendor Binder calls too; all audio handles die with this process.
-        Thread watchdog = new Thread(() -> {
-            try { Thread.sleep((options.seconds + 12L) * 1000); }
-            catch (InterruptedException ignored) { return; }
-            if (!complete) { event("watchdog_timeout", "Probe process terminated; verify normal call audio"); Runtime.getRuntime().halt(3); }
-        }, "probe-deadline");
-        watchdog.setDaemon(true); watchdog.start();
-        Runtime.getRuntime().addShutdownHook(new Thread(Main::closeAudio, "probe-cleanup"));
+        DeadlineWatchdog watchdog = DeadlineWatchdog.forProcess((options.seconds + 12L) * 1000);
+        Runtime.getRuntime().addShutdownHook(new Thread(AUDIO::close, "probe-cleanup"));
         int exit = 0;
-        try { run(options); }
+        try { AUDIO.run(() -> run(options)); }
         catch (Throwable e) {
             Throwable cause = e;
             while (cause instanceof InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
             event("blocked", cause.getClass().getSimpleName() + ": " + String.valueOf(cause.getMessage())); exit = 1;
-        } finally { closeAudio(); complete = true; watchdog.interrupt(); }
+        }
+        event("probe_finished", "exit=" + exit);
+        // Keep the deadline active through the final event, which can block on stdout.
+        if (!watchdog.complete()) Runtime.getRuntime().halt(3);
         System.exit(exit);
     }
 
@@ -49,7 +47,30 @@ public final class Main {
         Object system = at.getMethod("getSystemContext").invoke(thread);
         Class<?> contextClass = cls("android.content.Context");
         Object context = contextClass.getMethod("createPackageContext", String.class, int.class).invoke(system, "com.android.shell", 0);
+        // createPackageContext inherits the system context's operation package.
+        // Create a fresh context from the shell LoadedApk instead; no UID,
+        // permissions, system settings, or framework fields are changed.
+        Class<?> contextImpl = cls("android.app.ContextImpl");
+        Field packageInfo = contextImpl.getDeclaredField("mPackageInfo");
+        packageInfo.setAccessible(true);
+        Method createAppContext = contextImpl.getDeclaredMethod("createAppContext", at, cls("android.app.LoadedApk"));
+        createAppContext.setAccessible(true);
+        context = createAppContext.invoke(null, thread, packageInfo.get(context));
         int pid = (Integer) process.getMethod("myPid").invoke(null);
+        event("probe_pid", Integer.toString(pid));
+        // Read-only identity checks: a permission check alone does not verify the
+        // AttributionSource that the native audio constructor will receive.
+        Object attribution = contextClass.getMethod("getAttributionSource").invoke(context);
+        Class<?> attributionClass = cls("android.content.AttributionSource");
+        int attributionUid = (Integer) attributionClass.getMethod("getUid").invoke(attribution);
+        Object attributionPackage = attributionClass.getMethod("getPackageName").invoke(attribution);
+        event("audio_context_attribution", "uid=" + attributionUid + "; package=" + attributionPackage
+                + "; matches_shell=" + (attributionUid == uid && "com.android.shell".equals(attributionPackage)));
+        for (String audioPermission : new String[]{"android.permission.RECORD_AUDIO", "android.permission.CAPTURE_AUDIO_OUTPUT"}) {
+            int grant = (Integer) contextClass.getMethod("checkPermission", String.class, int.class, int.class)
+                    .invoke(context, audioPermission, pid, uid);
+            event(audioPermission, grant == 0 ? "granted" : "denied");
+        }
         int permission = (Integer) contextClass.getMethod("checkPermission", String.class, int.class, int.class).invoke(context, PERMISSION, pid, uid);
         event("call_audio_permission", permission == 0 ? "granted" : "denied");
         Class<?> amClass = cls("android.media.AudioManager");
@@ -71,12 +92,15 @@ public final class Main {
         if (options.mode.equals("diagnose")) {
             event("result", "diagnostic_only; not proof of actual audio routing"); return;
         }
+        if (attributionUid != uid || !"com.android.shell".equals(attributionPackage))
+            throw new IllegalStateException("Audio context attribution does not match shell; no audio opened");
         if (permission != 0) throw new SecurityException("No CALL_AUDIO_INTERCEPTION; no escalation attempted");
         if (!Boolean.TRUE.equals(capable)) throw new IllegalStateException("Interception capability not confirmed; fail closed");
         ensureCall(am);
         // Construct attributed builders explicitly; do not use process-default attribution.
-        if (options.captures()) record = createRecord(context);
-        if (options.injects()) track = createTrack(context);
+        Object record = null, track = null;
+        if (options.captures()) { record = createRecord(context); AUDIO.adoptRecord(recordHandle(record)); }
+        if (options.injects()) { track = createTrack(context); AUDIO.adoptTrack(trackHandle(track)); }
         if (record != null) {
             cls("android.media.AudioRecord").getMethod("startRecording").invoke(record);
             if ((Integer) cls("android.media.AudioRecord").getMethod("getRecordingState").invoke(record) != 3) throw new IllegalStateException("Capture not recording");
@@ -86,8 +110,8 @@ public final class Main {
         long deadline = System.nanoTime() + options.seconds * 1_000_000_000L;
         byte[] capture = new byte[320];
         int maxPeak = 0, received = 0, written = 0;
-        // At most one second of low-level tone; no speech or confidential information injected.
-        byte[] tone = Pcm.tone(0, RATE, RATE);
+        // Default one tone; explicit repeat option plays three tones with silence gaps.
+        byte[] tone = Pcm.testTone(options.repeatTone);
         while (System.nanoTime() < deadline) {
             ensureCall(am);
             if (record != null) {
@@ -109,8 +133,8 @@ public final class Main {
         event("playback_frames", Integer.toString(played));
         event("metrics", "capture_bytes=" + received + "; peak=" + maxPeak + "; inject_bytes=" + written);
         if (record != null && received == 0) throw new IllegalStateException("No capture bytes; route not demonstrated");
-        if (track != null && played < RATE) throw new IllegalStateException("Tone did not fully drain; not a completed injection test");
-        if (track != null && written != RATE*2) throw new IllegalStateException("Incomplete tone write");
+        if (track != null && played < tone.length / 2) throw new IllegalStateException("Tone did not fully drain; not a completed injection test");
+        if (track != null && written != tone.length) throw new IllegalStateException("Incomplete tone write");
         event("result", "mechanical_run_finished; HUMAN_REMOTE_VERIFICATION_REQUIRED; not audio-route success");
     }
 
@@ -130,11 +154,7 @@ public final class Main {
         rb.getMethod("setAudioAttributes", cls("android.media.AudioAttributes")).invoke(builder, attributes);
         rb.getMethod("setAudioFormat", cls("android.media.AudioFormat")).invoke(builder, format(16)); // CHANNEL_IN_MONO
         rb.getMethod("setCallRedirectionMode", int.class).invoke(builder, 1); // CALL_REDIRECT_PSTN
-        Object result = rb.getMethod("build").invoke(builder);
-        if ((Integer) cls("android.media.AudioRecord").getMethod("getState").invoke(result) != 1) {
-            cls("android.media.AudioRecord").getMethod("release").invoke(result); throw new IllegalStateException("Record uninitialized");
-        }
-        return result;
+        return rb.getMethod("build").invoke(builder);
     }
     private static Object createTrack(Object context) throws Exception {
         Class<?> ab = cls("android.media.AudioAttributes$Builder"); Object attrs = ab.getConstructor().newInstance();
@@ -146,26 +166,45 @@ public final class Main {
         tb.getMethod("setAudioAttributes", cls("android.media.AudioAttributes")).invoke(builder, attributes);
         tb.getMethod("setAudioFormat", cls("android.media.AudioFormat")).invoke(builder, format(4)); // CHANNEL_OUT_MONO
         tb.getMethod("setCallRedirectionMode", int.class).invoke(builder, 1);
-        Object result = tb.getMethod("build").invoke(builder);
-        if ((Integer) cls("android.media.AudioTrack").getMethod("getState").invoke(result) != 1) {
-            cls("android.media.AudioTrack").getMethod("release").invoke(result); throw new IllegalStateException("Track uninitialized");
-        }
-        return result;
+        return tb.getMethod("build").invoke(builder);
     }
     private static void ensureCall(Object am) throws Exception {
         int mode = (Integer) cls("android.media.AudioManager").getMethod("getMode").invoke(am);
-        if (mode != 2 && mode != 5) throw new IllegalStateException("No cellular call audio mode; mode=" + mode);
+        if (mode != 2 && mode != 5) {
+            event("call_mode_lost", "mode=" + mode);
+            throw new IllegalStateException("No cellular call audio mode; mode=" + mode);
+        }
     }
-    private static synchronized void closeAudio() {
-        if (record != null) { cleanup(record, "android.media.AudioRecord", new String[]{"stop", "release"}); record = null; }
-        if (track != null) { cleanup(track, "android.media.AudioTrack", new String[]{"pause", "flush", "stop", "release"}); track = null; }
+    // Reflection belongs to the Android boundary, not the ownership state machine.
+    private static Object audioCall(Object object, String method) throws Exception {
+        try { return object.getClass().getMethod(method).invoke(object); }
+        catch (InvocationTargetException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw failure;
+        }
     }
-    private static void cleanup(Object object, String type, String[] methods) {
-        for (String name : methods) try { cls(type).getMethod(name).invoke(object); } catch (Throwable ignored) {}
+    private static AudioResources.RecordHandle recordHandle(final Object object) {
+        return new AudioResources.RecordHandle() {
+            public void stop() throws Exception { audioCall(object, "stop"); }
+            public void release() throws Exception { audioCall(object, "release"); }
+            public int getState() throws Exception { return (Integer) audioCall(object, "getState"); }
+        };
+    }
+    private static AudioResources.TrackHandle trackHandle(final Object object) {
+        return new AudioResources.TrackHandle() {
+            public void pause() throws Exception { audioCall(object, "pause"); }
+            public void flush() throws Exception { audioCall(object, "flush"); }
+            public void stop() throws Exception { audioCall(object, "stop"); }
+            public void release() throws Exception { audioCall(object, "release"); }
+            public int getState() throws Exception { return (Integer) audioCall(object, "getState"); }
+        };
     }
     private static Class<?> cls(String name) throws ClassNotFoundException { return Class.forName(name); }
     private static void event(String name, String detail) {
-        System.out.println("{\"event\":\"" + escape(name) + "\",\"detail\":\"" + escape(detail) + "\"}");
+        long elapsedMs = (System.nanoTime() - START_NANOS) / 1_000_000L;
+        System.out.println("{\"event\":\"" + escape(name) + "\",\"detail\":\"" + escape(detail) + "\",\"elapsed_ms\":" + elapsedMs + "}");
     }
     private static String escape(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
