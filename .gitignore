@@ -1,0 +1,9 @@
+.build-tools/
+build/
+__pycache__/
+*.pyc
+local.properties
+.env
+.env.*
+.local-state/
+.codex-remote-attachments/
