@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp" android:height="56dp" android:viewportWidth="56" android:viewportHeight="56">
+    <path android:fillColor="#E2EBE4" android:pathData="M28,1a27,27 0,1 0,0.1 0Z"/>
+    <path android:fillColor="#18374A" android:pathData="M12,39h7v7h-7z M34,39h7v7h-7z M9,24q0,-9 9,-9h17q9,0 9,9v13q0,6 -6,6H15q-6,0 -6,-6Z"/>
+    <path android:fillColor="#FFF1CE" android:pathData="M13,26q0,-5 5,-5h17q5,0 5,5v4q0,4 -4,4H17q-4,0 -4,-4Z"/>
+    <group android:name="eyes" android:pivotY="27">
+        <path android:fillColor="#18374A" android:pathData="M20,25a2,2 0,1 0,0.1 0Z M32,25a2,2 0,1 0,0.1 0Z"/>
+    </group>
+    <path android:strokeColor="#F4B36D" android:strokeWidth="2.6" android:strokeLineCap="round"
+        android:pathData="M21,18h11 M14,38h3 M36,38h3"/>
+    <path android:name="radio" android:strokeColor="#397B79" android:strokeWidth="2.3" android:strokeLineCap="round"
+        android:pathData="M39,10q5,0 7,5 M40,5q8,0 11,8"/>
+</vector>

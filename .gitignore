@@ -7,3 +7,5 @@ local.properties
 .env.*
 .local-state/
 .codex-remote-attachments/
+.gradle/
+hs_err_pid*.log

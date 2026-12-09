@@ -1,6 +1,7 @@
 """Validated evidence is authoritative; all status views are derived here."""
 import re
 from enum import Enum
+from dataclasses import dataclass
 
 
 class ProbePhase(str, Enum):
@@ -26,18 +27,28 @@ def _require(condition, message):
     if not condition: raise ValueError(message)
 
 
+@dataclass(frozen=True)
+class ProbeOperation:
+    mode: str
+    seconds: int
+    repeat_tone: bool = False
+
+    def __post_init__(self):
+        _require(isinstance(self.mode, str) and self.mode in RESOURCES, 'Invalid mode')
+        _require(type(self.seconds) is int and 1 <= self.seconds <= 10, 'Invalid duration')
+        plays_audio = 'AudioTrack' in RESOURCES[self.mode]
+        _require(not plays_audio or self.seconds >= 3, 'Insufficient injection drain time')
+        _require(type(self.repeat_tone) is bool and
+                 (not self.repeat_tone or plays_audio and self.seconds >= 7), 'Invalid repeated tone mode/duration')
+
+
 def validate_report(report):
     _require(isinstance(report, dict) and report.get('schema') == 2, 'Expected evidence schema 2; legacy cached verdicts are not accepted')
     fields = {'schema', 'source', 'mode', 'seconds', 'artifact_sha256', 'execution', 'process_state', 'events', 'human_verification', 'repeat_tone', 'remote_artifact'}
     _require(set(report) == fields, 'Unexpected or missing report fields')
     _require(report['source'] in ('device_execution', 'offline_simulation'), 'Invalid source')
     mode = report['mode']
-    _require(isinstance(mode, str) and mode in RESOURCES, 'Invalid mode')
-    seconds = report['seconds']
-    _require(type(seconds) is int and 1 <= seconds <= 10, 'Invalid duration')
-    _require(mode not in ('inject', 'duplex') or seconds >= 3, 'Insufficient injection drain time')
-    repeat = report['repeat_tone']
-    _require(type(repeat) is bool and (not repeat or mode in ('inject', 'duplex') and seconds >= 7), 'Invalid repeated tone mode/duration')
+    ProbeOperation(mode, report['seconds'], report['repeat_tone'])
     digest = report['artifact_sha256']
     _require(digest is None if mode == 'remove' else isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) is not None, 'Invalid artifact digest')
     execution = report['execution']

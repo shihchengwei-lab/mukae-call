@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1]/'tools'))
-from probe_results import parse_events, make_report, inspect_process, inspect_removed, run_command, CommandResult, HostReason, OutputState
+from probe_results import parse_events, make_report, inspect_process, inspect_removed, run_command, CompletedCommand, StoppedCommand, StopReason, OutputState
 from summarize_results import summarize
 
 DIGEST = 'a' * 64
@@ -34,7 +34,7 @@ def complete_events(mode='inject'):
 
 
 def evidence(events, mode='inject', result=None, process_state='ended'):
-    return make_report(mode, 8, DIGEST, result or CommandResult(0, '', HostReason.COMPLETED, OutputState.COMPLETE), events, process_state, source='offline_simulation')
+    return make_report(mode, 8, DIGEST, result or CompletedCommand('', OutputState.COMPLETE, 0), events, process_state, source='offline_simulation')
 
 
 class ResultsTest(unittest.TestCase):
@@ -55,8 +55,6 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(view['cleanup'], 'confirmed')
         self.assertIsNone(report['human_verification']['remote_heard'])
         self.assertEqual(view['audio_route_verdict'], 'not_assessed')
-        self.assertNotIn('mechanical_run_completed', report)
-        self.assertNotIn('cleanup', report)
 
     def test_duplex_requires_both_resources(self):
         events = complete_events('duplex')
@@ -80,7 +78,7 @@ class ResultsTest(unittest.TestCase):
 
     def test_mode_loss_timing_does_not_use_wall_clock(self):
         events, _ = parse_events(lines(('call_mode_lost', 'mode=0', 3000), ('probe_finished', 'exit=1', 3042)))
-        report = evidence(events, mode='duplex', result=CommandResult(1, '', HostReason.COMPLETED, OutputState.COMPLETE))
+        report = evidence(events, mode='duplex', result=CompletedCommand('', OutputState.COMPLETE, 1))
         self.assertEqual(summarize(report)['mode_loss_to_exit_ms'], 42)
         self.assertEqual(summarize(report)['source'], 'offline_simulation')
 
@@ -124,8 +122,10 @@ class ResultsTest(unittest.TestCase):
 
     def test_report_has_no_synchronized_verdict_copies(self):
         report = evidence(complete_events())
-        report['mechanical_run_completed'] = True
-        with self.assertRaises(ValueError): summarize(report)
+        for key in ('mechanical_run_completed', 'cleanup'):
+            with self.subTest(key=key):
+                self.assertNotIn(key, report)
+                with self.assertRaises(ValueError): summarize({**report, key: True})
         with self.assertRaises(ValueError): summarize({'schema': 1, 'source': 'offline_simulation', 'events': [], 'cleanup': 'confirmed'})
 
     def test_report_rejects_invalid_boundary_facts(self):
@@ -135,11 +135,17 @@ class ResultsTest(unittest.TestCase):
         report = evidence(complete_events()); report['human_verification']['remote_heard'] = 'yes'
         with self.assertRaises(ValueError): summarize(report)
 
+        for invalid_returncode in (None, True):
+            report = evidence(complete_events())
+            report['execution']['returncode'] = invalid_returncode
+            with self.subTest(returncode=invalid_returncode), self.assertRaises(ValueError):
+                summarize(report)
+
     def test_process_and_output_observations_can_block_completion(self):
         for state in ('running',):
             self.assertFalse(summarize(evidence(complete_events(), process_state=state))['mechanical_run_completed'])
         for output in (OutputState.TRUNCATED, OutputState.FAILED):
-            report = evidence(complete_events(), result=CommandResult(0, '', HostReason.COMPLETED, output))
+            report = evidence(complete_events(), result=CompletedCommand('', output, 0))
             self.assertFalse(summarize(report)['mechanical_run_completed'])
 
     def test_process_inspection_is_scoped_and_never_kills(self):
@@ -169,7 +175,7 @@ class ResultsTest(unittest.TestCase):
         run.return_value.returncode = 1
         self.assertEqual(inspect_removed('TEST', run), 'unknown')
         for state in ('absent', 'present', 'unknown'):
-            report = make_report('remove', 5, None, CommandResult(0, '', HostReason.COMPLETED, OutputState.COMPLETE), [], 'unknown', source='offline_simulation', remote_artifact=state)
+            report = make_report('remove', 5, None, CompletedCommand('', OutputState.COMPLETE, 0), [], 'unknown', source='offline_simulation', remote_artifact=state)
             self.assertEqual(summarize(report)['mechanical_run_completed'], state == 'absent')
 
     def test_timeout_and_interrupt_keep_partial_events(self):
@@ -204,16 +210,27 @@ class ResultsTest(unittest.TestCase):
         with patch('probe_results.subprocess.Popen', return_value=process): result = run_command(['offline-mock'], 1)
         self.assertEqual(result.output_state, OutputState.FAILED); self.assertEqual(result.exit_code, 125)
 
-    def test_invalid_command_states_cannot_be_constructed(self):
-        with self.assertRaises(ValueError): CommandResult(None, '', HostReason.COMPLETED, OutputState.COMPLETE)
-        with self.assertRaises(ValueError): CommandResult(0, '', 'completed', OutputState.COMPLETE)
+    def test_process_result_boundary_accepts_only_valid_evidence(self):
+        for invalid in (None, True, '0'):
+            with self.subTest(returncode=invalid), self.assertRaises(ValueError):
+                CompletedCommand('', OutputState.COMPLETE, invalid)
+        with self.assertRaises(ValueError):
+            CompletedCommand('', 'complete', 0)
+        for reason, exit_code in ((StopReason.TIMEOUT, 124), (StopReason.INTERRUPTED, 130),
+                                  (StopReason.HOST_ERROR, 1)):
+            with self.subTest(reason=reason):
+                result = StoppedCommand('partial', OutputState.TRUNCATED, reason)
+                self.assertEqual(result.exit_code, exit_code)
+                self.assertIsNone(result.evidence()['returncode'])
+        with self.assertRaises(ValueError):
+            StoppedCommand('', OutputState.COMPLETE, 'completed')
 
     def test_real_local_helper_capture_and_timeout(self):
         result = run_command([sys.executable, '-u', '-c', 'print("event-ready")'], 5)
         self.assertEqual(result.exit_code, 0); self.assertEqual(result.output_state, OutputState.COMPLETE)
         self.assertIn('event-ready', result.output)
         result = run_command([sys.executable, '-u', '-c', 'import time; print("started"); time.sleep(10)'], 1)
-        self.assertEqual(result.exit_code, 124); self.assertEqual(result.reason, HostReason.TIMEOUT)
+        self.assertEqual(result.exit_code, 124); self.assertEqual(result.reason, StopReason.TIMEOUT)
         self.assertIn('started', result.output)
 
 

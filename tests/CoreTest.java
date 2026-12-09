@@ -1,4 +1,6 @@
+import dev.pixelprobe.MuLaw;
 import dev.pixelprobe.Pcm;
+import java.util.Arrays;
 import dev.pixelprobe.ProbeOptions;
 public final class CoreTest {
  private static int count;
@@ -32,6 +34,10 @@ public final class CoreTest {
   check(Pcm.peak(new byte[]{0,-128},2)==32768);
   check(Pcm.peak(new byte[]{0,0},2)==0);
   count++; try { Pcm.peak(new byte[2],1); throw new AssertionError(); } catch(IllegalArgumentException expected) {}
+  check(Arrays.equals(MuLaw.encode(new byte[]{0,0, 0,-128, -1,127, -1,-1},8),
+          new byte[]{-1, 0, -128, 126}));
+  check(Arrays.equals(MuLaw.decode(new byte[]{-1,0,-128,126}),
+          new byte[]{0,0, -124,-126, 124,125, -8,-1}));
   System.out.println("PASS "+count+" Java core checks; does not validate Android audio.");
  }
 }

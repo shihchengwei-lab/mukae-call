@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+android {
+    namespace 'dev.pixelprobe.mobile'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.pixelprobe.mobile'
+        minSdk 31
+        targetSdk 35
+        testInstrumentationRunner 'dev.pixelprobe.acceptance.StayAcceptance'
+        versionCode 1
+        versionName '0.1'
+    }
+    buildFeatures {
+        aidl true
+    }
+    sourceSets {
+        main.java.srcDirs += rootProject.file('src')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+def projectLicenses = tasks.register('projectLicenses', Sync) {
+    from(rootProject.files('LICENSE', 'NOTICE'))
+    from(rootProject.files('tools/openai-session.json')) {
+        into 'config'
+    }
+    into(layout.buildDirectory.dir('generated/licenseAssets'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/licenseAssets'))
+tasks.named('preBuild') {
+    dependsOn(projectLicenses)
+}
+
+dependencies {
+    implementation 'org.java-websocket:Java-WebSocket:1.6.0'
+    compileOnly 'androidx.annotation:annotation:1.3.0'
+    implementation('dev.rikka.shizuku:api:13.1.5') {
+        exclude group: 'androidx.annotation', module: 'annotation'
+    }
+    implementation('dev.rikka.shizuku:provider:13.1.5') {
+        exclude group: 'androidx.annotation', module: 'annotation'
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

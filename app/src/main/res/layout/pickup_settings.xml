@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="設定" android:textSize="30sp" android:textStyle="bold" android:textColor="#18374A"/>
+        <Button android:id="@+id/back_home" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp" android:text="返回首頁" android:textColor="#18374A"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/stay_management" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="20dp" android:orientation="vertical" android:padding="16dp" android:background="@drawable/home_notice">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="行程管理" android:textColor="#18374A" android:textSize="22sp" android:textStyle="bold" android:layout_marginBottom="10dp"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/advanced_group" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="18dp" android:orientation="vertical" android:background="@drawable/home_notice">
+        <Button android:id="@+id/advanced_toggle" style="?android:attr/borderlessButtonStyle" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="56dp" android:gravity="start|center_vertical" android:paddingHorizontal="18dp" android:text="進階設定" android:textSize="18sp" android:textColor="#18374A"/>
+        <LinearLayout android:id="@+id/advanced_content" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="16dp" android:visibility="gone"/>
+    </LinearLayout>
+</LinearLayout>

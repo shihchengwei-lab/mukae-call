@@ -8,8 +8,7 @@ from enum import Enum
 from report_model import derive_report
 
 
-class HostReason(str, Enum):
-    COMPLETED = 'completed'
+class StopReason(str, Enum):
     TIMEOUT = 'timeout'
     INTERRUPTED = 'interrupted'
     HOST_ERROR = 'host_error'
@@ -29,31 +28,56 @@ class _CaptureState(str, Enum):
 
 
 @dataclass(frozen=True)
-class CommandResult:
-    returncode: int | None
+class _CommandOutput:
     output: str
-    reason: HostReason
     output_state: OutputState
 
     def __post_init__(self):
-        if not isinstance(self.reason, HostReason) or not isinstance(self.output_state, OutputState):
-            raise ValueError('Typed execution states required')
-        if not isinstance(self.output, str): raise ValueError('Captured output must be text')
-        if self.returncode is not None and type(self.returncode) is not int:
-            raise ValueError('Invalid return code')
-        if self.reason == HostReason.COMPLETED and self.returncode is None:
-            raise ValueError('Completed process requires a return code')
+        if not isinstance(self.output_state, OutputState):
+            raise ValueError('Typed output state required')
+        if not isinstance(self.output, str):
+            raise ValueError('Captured output must be text')
+
+    def evidence(self):
+        return {'returncode': self.returncode, 'reason': self.reason, 'output_state': self.output_state.value}
+
+
+@dataclass(frozen=True)
+class CompletedCommand(_CommandOutput):
+    returncode: int
+    reason = 'completed'
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.returncode) is not int:
+            raise ValueError('Completed process requires an integer return code')
 
     @property
     def exit_code(self):
-        if self.reason == HostReason.TIMEOUT: return 124
-        if self.reason == HostReason.INTERRUPTED: return 130
-        if self.reason == HostReason.HOST_ERROR: return 1
-        if self.returncode == 0 and self.output_state != OutputState.COMPLETE: return 125
+        if self.returncode == 0 and self.output_state != OutputState.COMPLETE:
+            return 125
         return self.returncode
 
-    def evidence(self):
-        return {'returncode': self.returncode, 'reason': self.reason.value, 'output_state': self.output_state.value}
+
+@dataclass(frozen=True)
+class StoppedCommand(_CommandOutput):
+    stop: StopReason
+    returncode: int | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.stop, StopReason):
+            raise ValueError('Typed stop reason required')
+        if self.returncode is not None and type(self.returncode) is not int:
+            raise ValueError('Invalid return code')
+
+    @property
+    def reason(self):
+        return self.stop.value
+
+    @property
+    def exit_code(self):
+        return {StopReason.TIMEOUT: 124, StopReason.INTERRUPTED: 130, StopReason.HOST_ERROR: 1}[self.stop]
 
 
 class _Capture:
@@ -92,22 +116,24 @@ def run_command(command, timeout, drain_timeout=2):
             process.stdout.close()
     reader = threading.Thread(target=read_output, daemon=True)
     reader.start()
-    reason = HostReason.COMPLETED
+    reason = None
     try:
         process.wait(timeout=timeout)
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as failure:
-        reason = HostReason.TIMEOUT if isinstance(failure, subprocess.TimeoutExpired) else HostReason.INTERRUPTED
+        reason = StopReason.TIMEOUT if isinstance(failure, subprocess.TimeoutExpired) else StopReason.INTERRUPTED
         # Only the local adb client is terminated. Android watchdog is independent.
         try:
             process.kill()
             process.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired): pass
     except OSError:
-        reason = HostReason.HOST_ERROR
+        reason = StopReason.HOST_ERROR
     try: reader.join(timeout=drain_timeout)
-    except KeyboardInterrupt: reason = HostReason.INTERRUPTED
+    except KeyboardInterrupt: reason = StopReason.INTERRUPTED
     output, output_state = capture.freeze()
-    return CommandResult(process.returncode, output, reason, output_state)
+    if reason is None:
+        return CompletedCommand(output, output_state, process.returncode)
+    return StoppedCommand(output, output_state, reason, process.returncode)
 
 
 def parse_events(output):

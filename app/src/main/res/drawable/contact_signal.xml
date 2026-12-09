@@ -1,0 +1,21 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt" android:drawable="@drawable/shuttle_assistant">
+    <target android:name="eyes">
+        <aapt:attr name="android:animation">
+                <objectAnimator android:propertyName="scaleY" android:valueType="floatType"
+                    android:duration="2700" android:repeatCount="-1">
+                    <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                        <keyframe android:fraction="0" android:value="1"/><keyframe android:fraction="0.85" android:value="1"/>
+                        <keyframe android:fraction="0.90" android:value="0.15"/><keyframe android:fraction="0.95" android:value="1"/>
+                        <keyframe android:fraction="1" android:value="1"/>
+                    </propertyValuesHolder>
+                </objectAnimator>
+        </aapt:attr>
+    </target>
+    <target android:name="radio">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="strokeAlpha" android:valueFrom="0.18" android:valueTo="1"
+                android:valueType="floatType" android:duration="640" android:repeatMode="reverse" android:repeatCount="-1"/>
+        </aapt:attr>
+    </target>
+</animated-vector>

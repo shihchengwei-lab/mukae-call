@@ -1,5 +1,5 @@
 Pixel Call Probe 0.1 (2026-11-13)
-Original Pixel Call Probe code in src/, tools/, and tests/ is distributed under GPL-2.0-only, without warranty. The DEX JAR is distributed with its corresponding source and build script in this repository.
+Original Pixel Call Probe code in src/, app/, tools/, and tests/ is distributed under GPL-2.0-only, without warranty. The DEX JAR is distributed with its corresponding source and build script in this repository.
 
 Research reference: sparkcyf/android-voice-sip-agent
 https://github.com/sparkcyf/android-voice-sip-agent
@@ -26,3 +26,10 @@ Android R8/D8 8.8.34 (BSD-style license) from Google Maven.
 Neither compiler is embedded in dist/pixel-call-probe.jar; that JAR contains only
 DEX compiled from this project's Java sources. See tools/build.py for pinned URLs
 and SHA-256 checksums. Java runtime and Android platform-tools are external tools.
+
+The Android test app uses Shizuku API and Provider 13.1.5 (MIT, copyright 2021 RikkaW).
+Their license is included in app/src/main/assets/licenses/Shizuku-API.txt.
+The separately installed Shizuku manager is distributed by RikkaApps.
+
+The Android app uses Java-WebSocket 1.6.0 and SLF4J API 2.0.13 (MIT).
+Their license texts are included in app/src/main/assets/licenses/.
