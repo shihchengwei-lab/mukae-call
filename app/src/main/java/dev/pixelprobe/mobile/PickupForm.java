@@ -284,7 +284,6 @@ final class PickupForm {
         TextView heading = new TextView(activity);
         heading.setText(title);
         heading.setTextSize(19);
-        heading.setTextColor(0xff18374a);
         heading.setPadding(0, (int) heading.getTextSize(), 0, 0);
         editor.addView(heading);
     }
@@ -295,7 +294,6 @@ final class PickupForm {
         editor.addView(row);
         TextView caption = new TextView(activity);
         caption.setText(label);
-        caption.setTextColor(0xff18374a);
         caption.setEms(6);
         row.addView(caption);
         return row;

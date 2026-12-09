@@ -1,21 +1,21 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
-<TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="旅館接送" android:textSize="30sp" android:fontFamily="sans-serif-black" android:textStyle="bold" android:textColor="#18374A"/>
-<Button android:id="@+id/home_settings" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="設定" android:textColor="#18374A" android:minHeight="48dp" android:background="?android:attr/selectableItemBackground"/>
+<TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/app_name" android:textSize="30sp" android:fontFamily="serif" android:textStyle="bold" android:textColor="@color/mukae_ink"/>
+<Button android:id="@+id/home_settings" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="設定" android:textColor="@color/mukae_ink" android:minHeight="48dp" android:background="?android:attr/selectableItemBackground"/>
 </LinearLayout>
 <LinearLayout android:id="@+id/home_hotel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="8dp">
 
 </LinearLayout>
-<TextView android:id="@+id/active_hotel" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="#18374A" android:textSize="18sp" android:visibility="gone"/>
+<TextView android:id="@+id/active_hotel" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="@color/mukae_ink" android:textSize="18sp" android:visibility="gone"/>
 <LinearLayout android:id="@+id/poster" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="16dp" android:background="@drawable/home_poster">
-<ImageView android:layout_width="match_parent" android:layout_height="wrap_content" android:src="@drawable/shuttle_print" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="24dp" android:paddingBottom="25dp">
-<TextView android:id="@+id/sign_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="指定接送站牌" android:textSize="15sp" android:textColor="#F4BE7B" android:layout_marginBottom="7dp"/>
-<TextView android:id="@+id/sign_stop" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="31sp" android:textColor="#FFF1CE" android:textStyle="bold"/>
+<ImageView android:layout_width="match_parent" android:layout_height="wrap_content" android:src="@drawable/mukae_noren" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="24dp" android:paddingTop="14dp" android:paddingBottom="20dp">
+<TextView android:id="@+id/sign_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="指定接送站牌" android:textSize="15sp" android:textColor="@color/mukae_sand" android:layout_marginBottom="7dp"/>
+<TextView android:id="@+id/sign_stop" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="31sp" android:textColor="@color/mukae_paper" android:textStyle="bold"/>
 </LinearLayout>
 </LinearLayout>
-<Button android:id="@+id/home_arrived" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="我已到站" android:textAllCaps="false" android:minHeight="58dp" android:textSize="18sp" android:textColor="#FFF1CE" android:background="@drawable/home_control" android:backgroundTint="@null" android:layout_marginTop="20dp"/>
-<Button android:id="@+id/add_first_stay" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="新增行程" android:textAllCaps="false" android:minHeight="58dp" android:textSize="18sp" android:textColor="#FFF1CE" android:background="@drawable/home_control" android:backgroundTint="@null" android:layout_marginTop="20dp"/>
+<Button android:id="@+id/home_arrived" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="我已到站" android:textAllCaps="false" android:minHeight="58dp" android:textSize="18sp" android:textColor="@color/action_text" android:background="@drawable/home_control" android:backgroundTint="@color/action_fill" android:layout_marginTop="20dp"/>
+<Button android:id="@+id/add_first_stay" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="新增行程" android:textAllCaps="false" android:minHeight="58dp" android:textSize="18sp" android:textColor="@color/action_text" android:background="@drawable/home_control" android:backgroundTint="@color/action_fill" android:layout_marginTop="20dp"/>
 <LinearLayout android:id="@+id/home_dialog" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="16dp" android:padding="16dp" android:background="@drawable/home_notice">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
     <ProgressBar android:id="@+id/contact_signal" android:layout_width="56dp" android:layout_height="56dp"
@@ -23,8 +23,8 @@
         android:indeterminateTint="@null" android:importantForAccessibility="no" android:visibility="gone"/>
     <LinearLayout android:orientation="vertical" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content">
         <TextView android:id="@+id/assistant_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="AI 接送助手" android:textStyle="bold" android:textSize="14sp" android:textColor="#386764" android:visibility="gone"/>
-        <TextView android:id="@+id/home_message" android:layout_width="match_parent" android:accessibilityLiveRegion="polite" android:layout_height="wrap_content" android:textSize="17sp" android:textColor="#18374A" android:textIsSelectable="true"/>
+            android:text="AI 接送助手" android:textStyle="bold" android:textSize="14sp" android:textColor="@color/mukae_muted" android:visibility="gone"/>
+        <TextView android:id="@+id/home_message" android:layout_width="match_parent" android:accessibilityLiveRegion="polite" android:layout_height="wrap_content" android:textSize="17sp" android:textColor="@color/mukae_ink" android:textIsSelectable="true"/>
     </LinearLayout>
 </LinearLayout>
 </LinearLayout>

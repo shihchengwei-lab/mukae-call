@@ -158,11 +158,6 @@ public final class ProbeActivity extends Activity {
         setup = button(advanced, "設定 SIM 撥號", this::setupCall);
         live = home.findViewById(R.id.home_arrived);
         live.setOnClickListener(v -> startLive());
-        int[][] buttonStates = {{-android.R.attr.state_enabled}, {}};
-        live.setBackgroundTintList(new android.content.res.ColorStateList(buttonStates,
-                new int[]{0xffdae0e3, 0xff173657}));
-        live.setTextColor(new android.content.res.ColorStateList(buttonStates,
-                new int[]{0xff485969, 0xffffffff}));
         settingsButton = home.findViewById(R.id.home_settings);
         settingsButton.setOnClickListener(v -> page(true));
         dialog = home.findViewById(R.id.home_dialog);
@@ -181,7 +176,7 @@ public final class ProbeActivity extends Activity {
                 diagnostics.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         advanced.addView(diagnostics);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xfff7f2e6);
+        scroll.setBackgroundColor(getColor(R.color.mukae_paper));
         scroll.addView(panel);
         setContentView(scroll);
         controls();
@@ -194,7 +189,7 @@ public final class ProbeActivity extends Activity {
         advancedToggle.setStateDescription(expanded ? "已展開" : "已收合");
         advancedToggle.setCompoundDrawablesWithIntrinsicBounds(0, 0,
                 expanded ? android.R.drawable.arrow_up_float : android.R.drawable.arrow_down_float, 0);
-        advancedToggle.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(0xff18374a));
+        advancedToggle.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.mukae_ink)));
         if (!expanded) diagnostics.setVisibility(View.GONE);
     }
 

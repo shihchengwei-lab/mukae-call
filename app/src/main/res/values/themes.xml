@@ -1,0 +1,13 @@
+<resources>
+    <style name="MukaeTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/mukae_paper</item>
+        <item name="android:colorBackground">@color/mukae_paper</item>
+        <item name="android:colorAccent">@color/mukae_red</item>
+        <item name="android:colorButtonNormal">@color/mukae_sand</item>
+        <item name="android:textColorPrimary">@color/mukae_ink</item>
+        <item name="android:textColorSecondary">@color/mukae_muted</item>
+        <item name="android:statusBarColor">@color/mukae_ink</item>
+        <item name="android:navigationBarColor">@color/mukae_ink</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+</resources>

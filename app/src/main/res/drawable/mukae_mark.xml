@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The same rod and split M-shaped inn curtain as the pickup print. -->
+    <path android:fillColor="@color/mukae_ink" android:pathData="M25,34L83,33L83,36L25,37Z"/>
+    <path android:fillColor="@color/mukae_red" android:pathData="M36,31L41,30L41,39L36,40Z M68,31L73,30L73,38L68,39Z M30,40L44,39L54,51L65,39L77,38L81,71L64,75L63,55L53,66L44,56L42,73L26,76Z"/>
+    <path android:fillColor="@color/mukae_paper" android:pathData="M32,63L36,48L34,61Z M73,46L76,63L74,59Z"/>
+</vector>
