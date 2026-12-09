@@ -1,33 +1,16 @@
-Pixel Call Probe 0.1 (2026-11-13)
-Original Pixel Call Probe code in src/, app/, tools/, and tests/ is distributed under GPL-2.0-only, without warranty. The DEX JAR is distributed with its corresponding source and build script in this repository.
+Mukae 0.1
+Original Mukae code in app/ and tests/ is distributed under GPL-2.0-only, without warranty.
 
 Research reference: sparkcyf/android-voice-sip-agent
-https://github.com/sparkcyf/android-voice-sip-agent
+https://github.com/sparkcyf/android-voice-sip-agent/tree/5105a1f447ffa25ba32d0620dbeef44bbc1705ce
 Inspected commit: 5105a1f447ffa25ba32d0620dbeef44bbc1705ce
 Upstream copyright (C) 2026 sparkcyf. At the inspected commit, upstream grants
 GPL-2.0-or-later with a special exception permitting linking with Apache-2.0
 libraries when all other code complies with the GPL. See the license section
 of the upstream README at the commit above. This exception is not granted for
-original Pixel Call Probe code.
+original Mukae code.
 
-The three unchanged Kotlin files in reference/ are research copies from that commit,
-not compiled or executed by this project. Their upstream terms are retained. The GPL text is in
-reference/UPSTREAM_LICENSE, and the upstream license statement is cited above. They are not a standalone build of the upstream project.
-
-The new Java probe uses the same public-source Android call-redirection mechanism,
-but removes SIP, APK UI, automatic fallback, stream mute, recovery, and network I/O.
-It uses a serial-pinned ADB app_process probe as the first validation stage, not a
-finished Shizuku APK. GPL licensing is preserved conservatively; do not relabel a
-future derivative as permissively licensed without reviewing the relevant licenses.
-
-Build-only dependencies (not included in the delivery ZIP):
-Eclipse ECJ 3.40.0 (EPL-2.0) from Maven Central.
-Android R8/D8 8.8.34 (BSD-style license) from Google Maven.
-Neither compiler is embedded in dist/pixel-call-probe.jar; that JAR contains only
-DEX compiled from this project's Java sources. See tools/build.py for pinned URLs
-and SHA-256 checksums. Java runtime and Android platform-tools are external tools.
-
-The Android test app uses Shizuku API and Provider 13.1.5 (MIT, copyright 2021 RikkaW).
+The Android app uses Shizuku API and Provider 13.1.5 (MIT, copyright 2021 RikkaW).
 Their license is included in app/src/main/assets/licenses/Shizuku-API.txt.
 The separately installed Shizuku manager is distributed by RikkaApps.
 

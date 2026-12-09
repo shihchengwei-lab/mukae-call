@@ -37,9 +37,7 @@ public final class ProbeUserService extends IProbe.Stub {
 
     @Override public synchronized boolean start(String mode, boolean consent, IBinder owner)
             throws RemoteException {
-        ProbeOptions options = consent
-                ? ProbeOptions.parse(new String[]{mode, "--consenting-test-call"})
-                : ProbeOptions.parse(new String[]{mode});
+        ProbeOptions options = ProbeOptions.forDiagnostic(mode, consent);
         return begin(owner, () -> ProbeSession.execute(options, context, () -> cancelled, this::recordEvent));
     }
 

@@ -32,7 +32,7 @@ public final class ProbeSession {
 
     private ProbeSession(Object serviceContext, java.util.function.BooleanSupplier cancelled, Events events, LiveAudio live) {
         this.live = live;
-        this.serviceContext = serviceContext;
+        this.serviceContext = java.util.Objects.requireNonNull(serviceContext);
         this.cancelled = cancelled;
         this.events = events;
         this.audio = new AudioResources(this::event);
@@ -45,13 +45,13 @@ public final class ProbeSession {
 
     public static int executeLive(Object serviceContext, java.util.function.BooleanSupplier cancelled,
             Events events, LiveAudio live) {
-        ProbeOptions options = ProbeOptions.parse(new String[]{"duplex", "--consenting-test-call"});
+        ProbeOptions options = ProbeOptions.DUPLEX;
         return new ProbeSession(serviceContext, cancelled, events, java.util.Objects.requireNonNull(live))
                 .execute(options);
     }
 
     private int execute(ProbeOptions options) {
-        DeadlineWatchdog watchdog = DeadlineWatchdog.forProcess(live == null ? (options.seconds + 12L) * 1000 : 142_000);
+        DeadlineWatchdog watchdog = DeadlineWatchdog.forProcess(live == null ? 17_000 : 142_000);
         Thread hook = new Thread(audio::close, "probe-cleanup");
         Runtime.getRuntime().addShutdownHook(hook);
         int exit = 0;
@@ -82,14 +82,10 @@ public final class ProbeSession {
         Class<?> version = cls("android.os.Build$VERSION");
         event("android", "sdk=" + version.getField("SDK_INT").getInt(null) + "; release=" + version.getField("RELEASE").get(null));
         Class<?> at = cls("android.app.ActivityThread");
-        Class<?> looper = cls("android.os.Looper");
-        if (serviceContext == null && looper.getMethod("myLooper").invoke(null) == null)
-            looper.getMethod("prepareMainLooper").invoke(null);
-        Object thread = at.getMethod(serviceContext == null ? "systemMain" : "currentActivityThread").invoke(null);
+        Object thread = at.getMethod("currentActivityThread").invoke(null);
         if (thread == null) throw new IllegalStateException("Android runtime context unavailable");
-        Object system = serviceContext == null ? at.getMethod("getSystemContext").invoke(thread) : serviceContext;
         Class<?> contextClass = cls("android.content.Context");
-        Object context = contextClass.getMethod("createPackageContext", String.class, int.class).invoke(system, "com.android.shell", 0);
+        Object context = contextClass.getMethod("createPackageContext", String.class, int.class).invoke(serviceContext, "com.android.shell", 0);
         // createPackageContext inherits the system context's operation package.
         // Create a fresh context from the shell LoadedApk instead; no UID,
         // permissions, system settings, or framework fields are changed.
@@ -132,7 +128,7 @@ public final class ProbeSession {
             boolean exists = Arrays.stream(amClass.getMethods()).anyMatch(m -> m.getName().equals(method));
             event(method, exists ? "present" : "absent");
         }
-        if (options.mode.equals("diagnose")) {
+        if (options == ProbeOptions.DIAGNOSE) {
             event("result", "diagnostic_only; not proof of actual audio routing"); return;
         }
         if (attributionUid != uid || !"com.android.shell".equals(attributionPackage))
@@ -155,16 +151,15 @@ public final class ProbeSession {
             if ((Integer) cls("android.media.AudioRecord").getMethod("getRecordingState").invoke(record) != 3) throw new IllegalStateException("Capture not recording");
         }
         if (track != null) cls("android.media.AudioTrack").getMethod("play").invoke(track);
-        event("test_started", options.mode + "; 8kHz PCM16; no audio files; no microphone/volume changes");
+        event("test_started", options.name().toLowerCase(java.util.Locale.ROOT) + "; 8kHz PCM16; no audio files; no microphone/volume changes");
         if (live != null) {
             streamCall(am, record, track);
             return;
         }
-        long deadline = System.nanoTime() + options.seconds * 1_000_000_000L;
+        long deadline = System.nanoTime() + 5_000_000_000L;
         byte[] capture = new byte[320];
         int maxPeak = 0, received = 0, written = 0;
-        // Default one tone; explicit repeat option plays three tones with silence gaps.
-        byte[] tone = Pcm.testTone(options.repeatTone);
+        byte[] tone = Pcm.tone(0, 8000, 8000);
         while (System.nanoTime() < deadline) {
             if (cancelled.getAsBoolean()) { event("cancelled", "audio stopped"); return; }
             ensureCall(am);

@@ -25,6 +25,17 @@ def java_tool(name):
 
 
 class PickupCallTests(unittest.TestCase):
+    def test_phone_audio_core_and_lifecycle(self):
+        javac, java = java_tool("javac"), java_tool("java")
+        if not javac or not java:
+            self.skipTest("Java 17+ is required")
+        with tempfile.TemporaryDirectory() as output:
+            sources = [*sorted(MOBILE.parent.glob("*.java")),
+                       ROOT / "tests/CoreTest.java", ROOT / "tests/LifecycleTest.java"]
+            subprocess.run([javac, "-encoding", "UTF-8", "-d", output, *map(str, sources)], check=True)
+            for suite in ("CoreTest", "dev.pixelprobe.LifecycleTest"):
+                subprocess.run([java, "-cp", output, suite], check=True)
+
     def test_fixed_prompt_audio_assets(self):
         directory = ROOT / "app/src/main/assets/pickup-prompts"
         assets = {p.stem: p for p in directory.glob("*.pcm")}
@@ -42,9 +53,9 @@ class PickupCallTests(unittest.TestCase):
         if not javac or not java:
             self.skipTest("Java 17+ is required for the Android call flow test")
         app_sources = [MOBILE / (name + ".java") for name in
-                       ("PickupCallFlow", "PickupConversation", "HanedaSimulation", "ArrivalSimulation", "ArrivalRoute", "ConsentAudio", "KeypadAudio", "LivePlayback", "FixedPrompt")]
+                       ("PickupCallFlow", "PickupConversation", "ArrivalSimulation", "ArrivalRoute", "ConsentAudio", "KeypadAudio", "LivePlayback", "FixedPrompt")]
         sources = [ROOT / "tests/mobile/PickupCallTest.java", ROOT / "tests/mobile/PostPlaybackHarness.java", *app_sources,
-                   *sorted((ROOT / "src").rglob("*.java"))]
+                   *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             subprocess.run([javac, "-encoding", "UTF-8", "-d", output, *map(str, sources)], check=True)
             subprocess.run([java, "-cp", output, "dev.pixelprobe.mobile.PickupCallTest"], check=True)
@@ -75,9 +86,9 @@ class PickupCallTests(unittest.TestCase):
         sources = [ROOT / "tests/mobile/PickupLiveTest.java", ROOT / "tests/mobile/PostPlaybackHarness.java",
                    *[MOBILE / (name + ".java") for name in (
                        "OpenAiLive", "OpenAiApi", "PickupConversation", "PickupFacts",
-                       "LivePlayback", "FixedPrompt", "ReplyWindow", "PickupResultStore", "HanedaSimulation", "ArrivalSimulation", "ArrivalRoute", "PickupCallFlow",
+                       "LivePlayback", "FixedPrompt", "ReplyWindow", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute", "PickupCallFlow",
                        "PickupCalls", "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "ConsentAudio", "KeypadAudio", "JapaneseSpeech", "PickupReportDelivery")],
-                   *sorted((ROOT / "src").rglob("*.java"))]
+                   *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             classpath = os.pathsep.join(map(str, [output, *dependencies, platform]))
             sources += [ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]

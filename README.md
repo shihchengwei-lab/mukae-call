@@ -35,12 +35,14 @@
 <details>
 <summary>從原始碼安裝與開發</summary>
 
+手機與通話音訊程式在 `app/src/main/`，實機驗收程式在 `app/src/androidTest/`。
+
 使用 Java 17、Gradle 8.14.4 和 Android SDK 36，在專案根目錄執行 `gradle :app:assembleDebug`。將產生的 `app/build/outputs/apk/debug/app-debug.apk` 安裝到 Pixel。相依套件下載完成後，可加 `--offline` 離線建置。
 
-本機測試使用 Python 3.10 以上版本，指令為 `python -B -m unittest discover -s tests -v`。開發用 USB 音訊探針的操作與實機紀錄另見文件。[離線測試](docs/OFFLINE_TESTING.md) · [探針操作手冊](docs/CODEX_HANDOFF.md) · [實機音訊紀錄](docs/DEVICE_RESULTS.local.md)
+本機測試使用 Python 3.10 以上版本，指令為 `python -B -m unittest discover -s tests -v`。[離線測試說明](docs/OFFLINE_TESTING.md)
 
 </details>
 
 ## 授權
 
-Mukae 的原創程式採 **GPL-2.0-only**。App 使用的 Shizuku API／Provider、Java-WebSocket 和 SLF4J API 採 MIT 授權。`reference/` 內的三份 Kotlin 參考檔保留上游的 GPL-2.0-or-later 與 Apache-2.0 連結例外，僅供研究。完整條款與來源見 [LICENSE](LICENSE)、[NOTICE](NOTICE) 及[第三方授權聲明](app/src/main/assets/licenses/)。
+Mukae 的原創程式採 **GPL-2.0-only**。App 使用的 Shizuku API／Provider、Java-WebSocket 和 SLF4J API 採 MIT 授權。完整條款與來源見 [LICENSE](LICENSE)、[NOTICE](NOTICE) 及[第三方授權聲明](app/src/main/assets/licenses/)。

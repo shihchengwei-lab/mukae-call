@@ -15,9 +15,6 @@ android {
     buildFeatures {
         aidl true
     }
-    sourceSets {
-        main.java.srcDirs += rootProject.file('src')
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -25,9 +22,6 @@ android {
 }
 def projectLicenses = tasks.register('projectLicenses', Sync) {
     from(rootProject.files('LICENSE', 'NOTICE'))
-    from(rootProject.files('tools/openai-session.json')) {
-        into 'config'
-    }
     into(layout.buildDirectory.dir('generated/licenseAssets'))
 }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/licenseAssets'))

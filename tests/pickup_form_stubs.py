@@ -55,7 +55,7 @@ def form_stubs(directory):
                         }
                         return new java.io.ByteArrayInputStream(rows.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     }
-                    return java.nio.file.Files.newInputStream(java.nio.file.Path.of("tools/openai-session.json"));
+                    return java.nio.file.Files.newInputStream(java.nio.file.Path.of("app/src/main/assets", name));
                 }
             }
         """,

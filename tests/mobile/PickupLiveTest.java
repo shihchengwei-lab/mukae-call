@@ -560,7 +560,7 @@ public final class PickupLiveTest {
         }
         var disk = new Disk();
         var store = new PickupResultStore(disk, "", null);
-        String report = HanedaSimulation.report();
+        String report = "旅館已確認，請在指定站牌等候。";
         check(store.begin("new"), "Run was not opened");
         check(store.save("new", report) == PickupResultStore.Save.STORED
                         && store.save("new", report) == PickupResultStore.Save.SAME
