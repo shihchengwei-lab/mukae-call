@@ -21,8 +21,9 @@ final class PickupCallFlow {
         this.port = port;
     }
 
-    static boolean japaneseNumber(String number) {
-        return number.matches("\\+81[1-9][0-9]{8,9}");
+    static boolean supportedNumber(String number) {
+        return number.matches("\\+81[1-9][0-9]{8,9}")
+                || (BuildConfig.DEBUG && number.matches("\\+8869[0-9]{8}"));
     }
 
     State state() { return state; }
@@ -43,7 +44,7 @@ final class PickupCallFlow {
     void connected(String attempt) {
         if (!id.equals(attempt) || (state != State.DIALING && state != State.RINGING)) return;
         state = State.CONNECTED;
-        port.status("接通了，等旅館同意讓我代談。");
+        port.status("接通了，正在聽櫃檯問候。");
         port.startAgent(id);
     }
 

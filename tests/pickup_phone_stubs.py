@@ -35,12 +35,12 @@ def phone_stubs(directory):
             public static final String EXTRA_PHONE_ACCOUNT_HANDLE="sim", EXTRA_OUTGOING_CALL_EXTRAS="marker";
             public final PhoneAccountHandle sim=new PhoneAccountHandle(); public int dials;
             public android.os.Bundle marker; public android.net.Uri address;
-            public boolean isInCall(){return false;}
+            public boolean occupied; public boolean throwAfterSubmit; public boolean isInCall(){return occupied;}
             public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme){return sim;}
             public java.util.List<PhoneAccountHandle> getCallCapablePhoneAccounts(){return java.util.List.of(sim);}
             public PhoneAccount getPhoneAccount(PhoneAccountHandle handle){return new PhoneAccount();}
             public void placeCall(android.net.Uri number,android.os.Bundle extras){
-                dials++;address=number;marker=extras.getBundle(EXTRA_OUTGOING_CALL_EXTRAS);}
+                dials++;address=number;marker=extras.getBundle(EXTRA_OUTGOING_CALL_EXTRAS);if(throwAfterSubmit)throw new IllegalStateException("lost reply");}
         """,
         "android.telecom.Call": """
             public static final int STATE_DIALING=1,STATE_ACTIVE=4,STATE_HOLDING=3,STATE_DISCONNECTED=7,STATE_DISCONNECTING=10;
@@ -68,11 +68,11 @@ def phone_stubs(directory):
         """,
         "dev.pixelprobe.mobile.ProbeUserService": 'static final String SHIZUKU_PERMISSION="fake";',
         "dev.pixelprobe.mobile.IProbe": """
-            public static final IProbe audio=new IProbe(); public int starts;
+            public static final IProbe audio=new IProbe(); public int starts; public Runnable onStart=()->{}, onPoll=()->{};
             static class Stub {static IProbe asInterface(android.os.IBinder b){return audio;}}
-            boolean startLive(String key,byte[] opening,byte[] notice,String number,String stop,android.os.IBinder owner,ILiveResult result)
-                throws android.os.RemoteException {starts++;return true;}
-            int liveProgress() throws android.os.RemoteException {return 0;}
+            boolean startLive(String key,String arrivalNotice,android.os.IBinder owner,ILiveResult result)
+                throws android.os.RemoteException {starts++;onStart.run();return true;}
+            int liveProgress() throws android.os.RemoteException {onPoll.run();return 0;}
             void stop() throws android.os.RemoteException {}
         """,
         "dev.pixelprobe.mobile.ILiveResult": 'public abstract void deliver(String text) throws android.os.RemoteException; public abstract static class Stub extends ILiveResult {}',

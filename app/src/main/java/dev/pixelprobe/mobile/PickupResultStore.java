@@ -11,8 +11,8 @@ final class PickupResultStore {
 
     private final Disk disk;
     private String run;
-    private String report;
-    private boolean uncertain;
+    private volatile String report;
+    private volatile boolean uncertain;
 
     PickupResultStore(Disk disk, String savedRun, String savedReport) {
         this.disk = disk;
@@ -40,13 +40,8 @@ final class PickupResultStore {
         return Save.STORED;
     }
 
-    synchronized String report() {
+    String report() {
         if (uncertain) return PickupConversation.PendingReason.SAVE_UNCERTAIN.report();
         return report == null ? "" : report;
-    }
-
-    synchronized void writeStatus(Runnable write) {
-        // SharedPreferences may already expose failed writes in memory. A status edit could flush them.
-        if (!uncertain) write.run();
     }
 }

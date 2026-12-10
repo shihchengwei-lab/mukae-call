@@ -21,6 +21,9 @@ public final class ProbeSession {
         default void uncertainCapture(byte[] pcm, int length) { discardedCapture(pcm, length); }
         default void discardedCapture(byte[] pcm, int length) {}
         byte[] playback() throws Exception;
+        // A duplex opening consumes the remote downlink even while the uplink is playing.
+        default boolean takeDownlink(byte[] pcm, int length) throws Exception { return false; }
+        default boolean takePlaybackInterruption() { return false; }
         default void tick() throws Exception {}
         default void playbackDrained() {}
         default boolean complete() { return false; }
@@ -233,10 +236,22 @@ public final class ProbeSession {
             }
             if (readCount > 0) {
                 try {
-                    boundary.deliver(live, input, readCount);
+                    boundary.deliver(live, input, readCount, live.takeDownlink(input, readCount));
                 } finally {
                     Arrays.fill(input, (byte) 0);
                 }
+            }
+            if (live.takePlaybackInterruption()) {
+                Class<?> trackClass = cls("android.media.AudioTrack");
+                trackClass.getMethod("pause").invoke(track);
+                trackClass.getMethod("flush").invoke(track);
+                output = null;
+                offset = 0;
+                writtenBytes = 0;
+                lastPlaybackHead = 0;
+                trackClass.getMethod("play").invoke(track);
+                boundary.drained(System.nanoTime());
+                live.playbackDrained();
             }
             live.tick();
             // AudioTrack decides when its buffer has room. Drain queued frames until it is full.

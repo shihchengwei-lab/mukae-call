@@ -1,7 +1,6 @@
 package dev.pixelprobe.mobile;
 
 import dev.pixelprobe.ProbeSession;
-import dev.pixelprobe.PostPlaybackHarness;
 import java.util.ArrayDeque;
 
 public final class PickupCallTest {
@@ -9,16 +8,13 @@ public final class PickupCallTest {
 
     public static void main(String[] args) throws Exception {
         simulation();
+        shuffledCarrierEvents();
         cancelledBeforeConnection();
         unobservedDialCannotStartAgent();
-        consentBeforeCloudAudio();
-        delayedAndCrossingKeyCannotGrant();
-        unknownCaptureTimeCannotGrant();
-        slowModelQueueAndFirstReply();
         startupTimeoutWithoutPcm();
         answersInParts();
         fixedPromptSelection();
-        System.out.println("Pickup simulation, call order, and remote consent passed.");
+        System.out.println("Pickup simulation, call order, and playback passed.");
     }
 
     private static void simulation() {
@@ -39,6 +35,42 @@ public final class PickupCallTest {
         check(phone.flow.state() == PickupCallFlow.State.ENDED && phone.stops == 1, "call did not finish");
         check(phone.summary.contains(ROUTE.stop())
                 && phone.summary.contains("未告知等候時間"), "wrong Chinese report");
+    }
+
+    private static void shuffledCarrierEvents() {
+        for (int seed = 0; seed < 512; seed++) {
+            var random = new java.util.Random(seed);
+            var phone = new FakePhone();
+            phone.flow.start(ROUTE.phone());
+            boolean terminal = false, connected = false;
+            for (int step = 0; step < 24; step++) {
+                boolean matching = random.nextBoolean();
+                String id = matching ? "haneda" : "old-call";
+                switch (random.nextInt(6)) {
+                    case 0 -> phone.flow.start(ROUTE.phone());
+                    case 1 -> phone.flow.ringing(id);
+                    case 2 -> {
+                        phone.flow.connected(id);
+                        if (matching && !terminal) connected = true;
+                    }
+                    case 3 -> {
+                        phone.flow.ended(id);
+                        if (matching) terminal = true;
+                    }
+                    case 4 -> {
+                        phone.flow.expireConnectionWait();
+                        if (!connected) terminal = true;
+                    }
+                    default -> {
+                        phone.flow.unobserved(id, "pending");
+                        if (matching && !connected) terminal = true;
+                    }
+                }
+                check(phone.dials == 1 && phone.agentStarts == (connected ? 1 : 0)
+                                && phone.stops == (connected && terminal ? 1 : 0),
+                        "Carrier event ordering seed=" + seed + " step=" + step);
+            }
+        }
     }
 
     private static void cancelledBeforeConnection() {
@@ -65,110 +97,6 @@ public final class PickupCallTest {
                 "An unknown call was treated as disconnected");
     }
 
-    private static void consentBeforeCloudAudio() throws Exception {
-        var agent = new FakeAudio();
-        var consent = new ConsentAudio(new byte[320], agent);
-        consent.open();
-        byte[] one = tone(697, 1209);
-        byte[] two = tone(697, 1336);
-        for (int frame = 0; frame < 5; frame++) consent.capture(one, one.length);
-        check(agent.opens == 0, "audio before the disclosure must not open a cloud connection");
-        check(consent.playback().length == 320 && consent.playback() == null, "disclosure missing");
-        for (int frame = 0; frame < 4; frame++) consent.capture(one, one.length);
-        check(agent.opens == 0, "queued notice is not the same as played notice");
-        consent.playbackDrained();
-        for (int frame = 0; frame < 5; frame++) consent.capture(two, two.length);
-        check(agent.opens == 0 && agent.captures == 0, "another keypad tone must not authorize audio");
-        consent.capture(new byte[320], 320);
-        consent.capture(one, 160);
-        consent.capture(java.util.Arrays.copyOfRange(one, 160, 320), 160);
-        for (int frame = 0; frame < 3; frame++) consent.capture(one, one.length);
-        check(consent.granted() && agent.opens == 1 && agent.captures == 0,
-                "the opt-in tone must authorize once and stay local");
-        consent.capture(one, one.length);
-        check(agent.captures == 0, "consent key tail must stay local");
-        consent.discardedCapture(new byte[320], 320);
-        consent.capture(two, two.length);
-        check(agent.captures == 1 && consent.playback() == agent.opening, "Agent did not receive the accepted call");
-    }
-
-    private static void delayedAndCrossingKeyCannotGrant() throws Exception {
-        var agent = new FakeAudio();
-        var consent = new ConsentAudio(new byte[320], agent);
-        var bridge = new PostPlaybackHarness();
-        byte[] tone = tone(697, 1209);
-        byte[] quiet = new byte[320];
-        consent.open();
-        check(consent.playback() != null, "Missing notice");
-        // Recorder positions advance in samples. The loop reads several frames that existed at drain time.
-        bridge.drained(100_000_000L);
-        consent.playbackDrained();
-        bridge.timestamp(880, 110_000_000L, 140_000_000L);
-        for (int i = 0; i < 5; i++) bridge.deliver(consent, tone);
-        check(agent.opens == 0, "Old DTMF read after drain authorized audio");
-        bridge.deliver(consent, tone); // crosses the first safe position
-        for (int i = 0; i < 4; i++) bridge.deliver(consent, tone);
-        check(agent.opens == 0, "Key held across the boundary became a new press");
-        bridge.deliver(consent, quiet);
-        for (int i = 0; i < 4; i++) bridge.deliver(consent, tone);
-        check(consent.granted() && agent.opens == 1 && agent.captures == 0, "New backed-by-timestamp key failed");
-        bridge.deliver(consent, tone);
-        check(agent.captures == 0, "Key tail was forwarded");
-        // The same capture boundary is also applied to the opening and each readback.
-        bridge.playing();
-        bridge.drained(400_000_000L);
-        bridge.deliver(consent, quiet);
-        int cursor = 17 * 160; // includes all 17 previous read frames
-        bridge.timestamp(cursor, 410_000_000L, 440_000_000L);
-        check(agent.captures == 0, "Overlapping audio escaped the playback boundary");
-        bridge.deliver(consent, new byte[]{42, 0});
-        check(agent.captures == 1, "The first eligible post-playback reply was lost");
-    }
-
-    private static void unknownCaptureTimeCannotGrant() throws Exception {
-        var agent = new FakeAudio();
-        var consent = new ConsentAudio(new byte[320], agent);
-        var bridge = new PostPlaybackHarness();
-        consent.open();
-        consent.playback();
-        bridge.drained(100_000_000L);
-        consent.playbackDrained();
-        bridge.deliver(consent, new byte[320]);
-        byte[] key = tone(697, 1209);
-        for (int frame = 0; frame < 4; frame++) bridge.deliver(consent, key);
-        check(agent.opens == 0 && agent.captures == 0, "Missing recorder proof permitted a key");
-    }
-
-    private static void slowModelQueueAndFirstReply() throws Exception {
-        var model = new SimulatedVoice();
-        var consent = new ConsentAudio(new byte[320], model, () -> model.now);
-        consent.open();
-        check(consent.playback() != null && consent.playback() == null, "notice not queued");
-        consent.playbackDrained();
-        byte[] one = tone(697, 1209);
-        consent.capture(new byte[320], 320);
-        for (int frame = 0; frame < 4; frame++) consent.capture(one, one.length);
-        check(consent.granted() && model.connections == 1, "consent did not connect exactly once");
-        model.now = 1_400_000_000L;
-        consent.tick();
-        check(consent.playback() == null, "spoke before the delayed model was ready");
-        consent.capture(one, one.length);
-        check(model.playback.capture(false) == LivePlayback.Capture.NONE && model.uploads == 0,
-                "uploaded while waiting for readiness");
-        model.now = 1_500_000_000L;
-        model.ready = true;
-        consent.tick();
-        check(consent.playback() != null && consent.playback() == null, "opening did not become available");
-        consent.capture(one, one.length);
-        check(model.uploads == 0, "captured before Android finished playing the opening");
-        consent.discardedCapture(new byte[320], 320);
-        consent.playbackDrained();
-        model.now += 40_000_000L;
-        byte[] firstReply = new byte[]{42, 0};
-        consent.capture(firstReply, firstReply.length);
-        check(model.uploads == 1 && model.lastFirstByte == 42, "missed the first reply after playback");
-    }
-
     private static void startupTimeoutWithoutPcm() throws Exception {
         var voice = new SimulatedVoice();
         voice.open();
@@ -186,8 +114,8 @@ public final class PickupCallTest {
     }
 
     private static void answersInParts() {
-        var place = new PickupConversation.Place("長野駅", "長野站", null, null, "西口", "西口");
-        var nowhere = new PickupConversation.Place("", "", null, null, "", "");
+        var place = new PickupConversation.Place("長野駅", null, null, "西口", "");
+        var nowhere = new PickupConversation.Place("", null, null, "", "");
         var pickup = PickupConversation.Kind.PICKUP;
         var callback = PickupConversation.Kind.CALLBACK;
         var unknown = PickupConversation.UnspecifiedTime.UNKNOWN;
@@ -234,8 +162,8 @@ public final class PickupCallTest {
     }
 
     private static void fixedPromptSelection() {
-        var place = new PickupConversation.Place("長野駅", "長野站", null, null, "西口", "西口");
-        var none = new PickupConversation.Place("", "", null, null, "", "");
+        var place = new PickupConversation.Place("長野駅", null, null, "西口", "");
+        var none = new PickupConversation.Place("", null, null, "", "");
         var pickup = PickupConversation.Kind.PICKUP;
         var unknown = PickupConversation.UnspecifiedTime.UNKNOWN;
         var eta = new PickupConversation.ArrivalDelay(10);
@@ -255,17 +183,6 @@ public final class PickupCallTest {
 
     private static PickupConversation.Assessment stated(PickupConversation.Arrangement plan) {
         return new PickupConversation.Details(plan);
-    }
-
-    private static byte[] tone(int low, int high) {
-        byte[] bytes = new byte[320];
-        for (int i = 0; i < 160; i++) {
-            int pcm = (int) (3000 * (Math.sin(2 * Math.PI * i * low / 8000)
-                    + Math.sin(2 * Math.PI * i * high / 8000)));
-            bytes[2 * i] = (byte) pcm;
-            bytes[2 * i + 1] = (byte) (pcm >> 8);
-        }
-        return bytes;
     }
 
     private static void check(boolean condition, String reason) {
@@ -314,11 +231,4 @@ public final class PickupCallTest {
         }
     }
 
-    private static final class FakeAudio implements ProbeSession.LiveAudio {
-        int opens, captures;
-        final byte[] opening = new byte[320];
-        @Override public void open() { opens++; }
-        @Override public void capture(byte[] pcm, int length) { captures++; }
-        @Override public byte[] playback() { return opening; }
-    }
 }

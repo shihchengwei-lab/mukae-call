@@ -26,7 +26,6 @@ public final class ProbeUserService extends IProbe.Stub {
     private boolean closing;
     private String state = "READY";
     private volatile int liveProgress = LiveProgress.IDLE;
-    private volatile ConsentAudio consentAudio;
 
     public ProbeUserService(Context context) {
         if (Process.myUid() != SHELL_UID) throw new SecurityException("Shell mode is required");
@@ -41,17 +40,14 @@ public final class ProbeUserService extends IProbe.Stub {
         return begin(owner, () -> ProbeSession.execute(options, context, () -> cancelled, this::recordEvent));
     }
 
-    @Override public synchronized boolean startLive(String apiKey, byte[] opening, byte[] notice,
-                                                     String bookingNumber, String stop, IBinder owner, ILiveResult result) throws RemoteException {
+    @Override public synchronized boolean startLive(String apiKey, String arrivalNotice,
+                                                     IBinder owner, ILiveResult result) throws RemoteException {
         requireApp();
-        if (result == null || !PickupForm.validKey(apiKey) || bookingNumber == null
-                || stop == null || stop.isBlank() || stop.length() > 160
-                || bookingNumber.isBlank() || bookingNumber.length() > 80
-                || !PickupForm.Live.validClip(opening, OpenAiLive.MAX_OPENING_BYTES)
-                || !PickupForm.Live.validClip(notice, ConsentAudio.MAX_BYTES)) return false;
+        if (result == null || !PickupForm.validKey(apiKey) || arrivalNotice == null
+                || arrivalNotice.isBlank() || arrivalNotice.length() > 1800) return false;
         return begin(owner, () -> {
-            try { return runLive(apiKey, opening, notice, bookingNumber, stop, result); }
-            finally { liveProgress = LiveProgress.FINISHED; consentAudio = null; }
+            try { return runLive(apiKey, arrivalNotice, result); }
+            finally { liveProgress = LiveProgress.FINISHED; }
         });
     }
 
@@ -70,29 +66,21 @@ public final class ProbeUserService extends IProbe.Stub {
         return true;
     }
 
-    private int runLive(String apiKey, byte[] opening, byte[] notice, String bookingNumber, String stop, ILiveResult delivery) {
-        liveProgress = LiveProgress.WAITING_CONSENT;
+    private int runLive(String apiKey, String arrivalNotice, ILiveResult delivery) {
+        liveProgress = LiveProgress.AGENT;
         var report = new PickupReportDelivery(text -> {
             try { delivery.deliver(text); }
             catch (RemoteException failure) { throw new IOException("Could not save the pickup report", failure); }
         });
         String result = PendingReason.NO_REPORT.report();
         int exit;
-        try (OpenAiLive voice = new OpenAiLive(new OpenAiApi(context), apiKey, opening, bookingNumber,
-                new PickupConversation.Place(stop, stop, null, null, "", ""),
-                text -> saveReport(report, text), (name, elapsed) -> recordEvent(name, "", elapsed))) {
-            ConsentAudio consent = new ConsentAudio(notice, voice);
-            consentAudio = consent;
+        try (LiveDialogue voice = new LiveDialogue(new OpenAiApi(context), apiKey, arrivalNotice)) {
             try {
-                exit = ProbeSession.executeLive(context, () -> cancelled, this::recordEvent, consent);
+                exit = ProbeSession.executeLive(context, () -> cancelled, this::recordEvent, voice);
             } finally {
                 liveProgress = LiveProgress.AUDIO_RELEASED;
             }
-            if (consent.granted()) {
-                result = exit == 0 ? voice.finish() : voice.reportOr(PendingReason.AUDIO_INTERRUPTED);
-            } else {
-                result = (consent.noticePlayed() ? PendingReason.NO_CONSENT : PendingReason.NOTICE_INTERRUPTED).report();
-            }
+            result = exit == 0 ? voice.finish() : PendingReason.AUDIO_INTERRUPTED.report();
         } catch (Exception failure) {
             exit = 1;
         }
@@ -140,10 +128,7 @@ public final class ProbeUserService extends IProbe.Stub {
 
     @Override public int liveProgress() {
         requireApp();
-        int progress = liveProgress;
-        ConsentAudio consent = consentAudio;
-        return progress == LiveProgress.WAITING_CONSENT && consent != null && consent.granted()
-                ? LiveProgress.AGENT : progress;
+        return liveProgress;
     }
 
     @Override public synchronized String snapshot() {

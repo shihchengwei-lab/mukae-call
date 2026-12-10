@@ -9,6 +9,10 @@ final class JapaneseSpeech {
     static String normalize(String text) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
                 .replaceAll("[\\p{P}\\p{Z}\\s]", "");
+        return normalizeNumbers(normalized);
+    }
+
+    static String normalizeNumbers(String normalized) {
         java.util.regex.Matcher numbers = java.util.regex.Pattern
                 .compile("[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九](?=階|分|時|番|ターミナル)")
                 .matcher(normalized);

@@ -23,6 +23,8 @@ import android.telephony.PhoneNumberUtils;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import rikka.shizuku.Shizuku;
 
 import static dev.pixelprobe.mobile.PickupConversation.PendingReason;
@@ -33,7 +35,10 @@ final class PickupCalls {
     private static PickupCalls instance;
 
     static PickupCalls get(Context context) {
-        if (instance == null) instance = new PickupCalls(context.getApplicationContext());
+        if (instance == null) instance = new PickupCalls(context.getApplicationContext(),
+                new java.util.concurrent.ThreadPoolExecutor(1, 1, 0, java.util.concurrent.TimeUnit.SECONDS,
+                        new java.util.concurrent.ArrayBlockingQueue<>(1)),
+                Executors.newSingleThreadExecutor(), Executors.newSingleThreadExecutor());
         return instance;
     }
 
@@ -46,14 +51,13 @@ final class PickupCalls {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SharedPreferences results;
     private CallReports reports;
-    private String statusScope;
     private final Set<Runnable> observers = new LinkedHashSet<>();
     private String callStatus;
     private final TelecomManager telecom;
     private final IBinder owner = new Binder();
     private final Shizuku.UserServiceArgs serviceArgs = new Shizuku.UserServiceArgs(
             new ComponentName("dev.pixelprobe.mobile", ProbeUserService.class.getName()))
-            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(14);
+            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(15);
     private Attempt current;
 
     private PickupContact contact;
@@ -61,13 +65,18 @@ final class PickupCalls {
         return current == null ? null : current.contact;
     }
 
-    private PickupCalls(Context context) {
+    // One live attempt, one outstanding start/poll, and one terminal write per attempt.
+    private final Executor audioRequests, audioCleanup, reportWrites;
+
+    PickupCalls(Context context, Executor audioRequests, Executor audioCleanup, Executor reportWrites) {
+        this.audioRequests = audioRequests;
+        this.audioCleanup = audioCleanup;
+        this.reportWrites = reportWrites;
         this.context = context;
         telecom = context.getSystemService(TelecomManager.class);
         results = context.getSharedPreferences("live_result", Context.MODE_PRIVATE);
-        callStatus = results.getString("call_status", "");
+        callStatus = "";
         reports = new CallReports(results);
-        statusScope = results.getString("status_scope", "");
     }
 
     String report() { return reports.currentReport(); }
@@ -77,10 +86,8 @@ final class PickupCalls {
         String simulation = CallReports.scope(route, true), real = CallReports.scope(route, false);
         if (contact != null && contact.belongsTo(route.id())) contact = null;
         if (reports.selected(simulation) || reports.selected(real)) reports = new CallReports(results);
-        if (simulation.equals(statusScope) || real.equals(statusScope)) { statusScope = ""; callStatus = ""; }
     }
     String callStatus() { return contact == null ? callStatus : contact.phoneStatus(); }
-    String callStatus(String scope) { return scope.equals(statusScope) ? callStatus : ""; }
     void observe(Runnable listener) { observers.add(listener); }
     void removeObserver(Runnable listener) { observers.remove(listener); }
 
@@ -92,7 +99,6 @@ final class PickupCalls {
 
     PickupContact start(PickupForm.Ready request) {
         if (busy()) return null;
-        statusScope = CallReports.scope(request.stay().route(), request.simulated());
         contact = new PickupContact(new PickupContact.Booking(request.stay(), request.simulated()));
         if (!request.simulated() && !readyToDial()) {
             status("請先完成 SIM 撥號及 Shizuku 設定。");
@@ -153,7 +159,6 @@ final class PickupCalls {
     private void status(String text) {
         callStatus = text;
         if (contact != null) contact.progress(text);
-        reports.writeStatus(() -> results.edit().putString("call_status", text).putString("status_scope", statusScope).apply());
         notifyObservers();
     }
 
@@ -176,7 +181,8 @@ final class PickupCalls {
                     || !"tel".equals(address.getScheme())) return;
             String number = address.getSchemeSpecificPart();
             if (!attempt.request.stay().route().phone().equals(number)
-                    && !attempt.request.stay().route().phone().equals(PhoneNumberUtils.formatNumberToE164(number, "JP"))) return;
+                    && !attempt.request.stay().route().phone().equals(PhoneNumberUtils.formatNumberToE164(number,
+                            attempt.request.stay().route().phone().startsWith("+886") ? "TW" : "JP"))) return;
             attempt.call = call;
         }
         int state = details.getState();
@@ -203,7 +209,10 @@ final class PickupCalls {
         private IProbe service;
         private boolean bound;
         private final PickupContact contact;
-        private boolean agentFinished;
+        private volatile boolean agentFinished;
+        private volatile boolean stopping;
+        private boolean reportSettled;
+        private boolean unbinding;
         private int progress = LiveProgress.IDLE;
 
         Attempt(PickupForm.Ready request, PhoneAccountHandle sim, PickupContact contact) {
@@ -243,7 +252,16 @@ final class PickupCalls {
                 ArrivalSimulation.simulateDial(flow, run, (ms, action) -> handler.postDelayed(action, ms));
                 return;
             }
-            if (!PickupCallFlow.japaneseNumber(number) || !readyToDial()) {
+            if (!PickupCallFlow.supportedNumber(number) || !readyToDial()) {
+                flow.unobserved(id, PendingReason.DIAL_NOT_READY.report());
+                return;
+            }
+            try {
+                if (telecom.isInCall() || !sim.equals(chooseSim())) {
+                    flow.unobserved(id, PendingReason.DIAL_NOT_READY.report());
+                    return;
+                }
+            } catch (RuntimeException unavailable) {
                 flow.unobserved(id, PendingReason.DIAL_NOT_READY.report());
                 return;
             }
@@ -252,15 +270,13 @@ final class PickupCalls {
             Bundle extras = new Bundle();
             extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, sim);
             extras.putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, marker);
+            handler.postDelayed(() -> {
+                if (current == this && flow.expireConnectionWait()) agentEnded(PendingReason.CONNECTION_TIMEOUT.report());
+            }, 45000);
             try {
                 telecom.placeCall(Uri.fromParts("tel", number, null), extras);
-                handler.postDelayed(() -> {
-                    if (current == this && flow.expireConnectionWait()) {
-                        agentEnded(PendingReason.CONNECTION_TIMEOUT.report());
-                    }
-                }, 45000);
             } catch (RuntimeException failure) {
-                flow.unobserved(id, PendingReason.DIAL_UNOBSERVED.report());
+                agentEnded(PendingReason.DIAL_UNOBSERVED.report());
             }
         }
 
@@ -273,39 +289,61 @@ final class PickupCalls {
                 }, 1600);
                 return;
             }
-            try {
-                if (service.startLive(live.key, live.opening, live.notice, request.stay().number(), request.stay().route().stop(), owner,
-                        new ResultDelivery())) {
-                    handler.postDelayed(this::pollAgent, 300);
-                    handler.postDelayed(() -> {
-                        if (current == this && !agentFinished) requestHangup();
-                    }, 120_000);
+            IProbe peer = service;
+            handler.postDelayed(() -> {
+                if (current == this && !agentFinished) agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
+            }, 120_000);
+            submitAudio(() -> {
+                if (stopping || agentFinished) {
+                    handler.post(() -> { if (current == this) agentEnded(PendingReason.AGENT_NOT_STARTED.report()); });
                     return;
                 }
-            } catch (RemoteException | RuntimeException failure) {
-                // Complete the requested attempt without retrying the dial.
+                boolean started;
+                try {
+                    started = peer.startLive(live.key, live.stay().opening(), owner, new ResultDelivery());
+                } catch (RemoteException | RuntimeException failure) { started = false; }
+                boolean accepted = started;
+                handler.post(() -> {
+                    if (current != this || agentFinished) return;
+                    if (!accepted) agentEnded(PendingReason.AGENT_NOT_STARTED.report());
+                    else handler.postDelayed(this::pollAgent, 300);
+                });
+            });
+        }
+
+        private void submitAudio(Runnable work) {
+            try { audioRequests.execute(work); }
+            catch (java.util.concurrent.RejectedExecutionException occupied) {
+                agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
             }
-            agentEnded(PendingReason.AGENT_NOT_STARTED.report());
         }
 
         private void pollAgent() {
             if (current != this || agentFinished) return;
-            try {
-                int latest = service.liveProgress();
-                if (latest == LiveProgress.FINISHED) {
-                    agentEnded(PendingReason.NO_REPORT.report());
-                    return;
+            IProbe peer = service;
+            submitAudio(() -> {
+                try {
+                    int latest = peer.liveProgress();
+                    handler.post(() -> progressReceived(latest));
+                } catch (RemoteException | RuntimeException failure) {
+                    handler.post(() -> onServiceDisconnected(null));
                 }
-                if (latest != progress) {
-                    progress = latest;
-                    if (latest == LiveProgress.AUDIO_RELEASED) requestHangup();
-                    else if (latest == LiveProgress.AGENT && contact.end() == PickupContact.End.OPEN)
-                        status("旅館已同意，我正在聯絡接送。");
-                }
-                handler.postDelayed(this::pollAgent, 300);
-            } catch (RemoteException | RuntimeException failure) {
-                onServiceDisconnected(null);
+            });
+        }
+
+        private void progressReceived(int latest) {
+            if (current != this || agentFinished) return;
+            if (latest == LiveProgress.FINISHED) {
+                agentEnded(PendingReason.NO_REPORT.report());
+                return;
             }
+            if (latest != progress) {
+                progress = latest;
+                if (latest == LiveProgress.AUDIO_RELEASED) requestHangup();
+                else if (latest == LiveProgress.AGENT && contact.end() == PickupContact.End.OPEN)
+                    status("正在聆聽櫃檯並聯絡接送。");
+            }
+            handler.postDelayed(this::pollAgent, 300);
         }
 
         void requestHangup() {
@@ -326,25 +364,35 @@ final class PickupCalls {
         void disconnected() {
             if (!contact.disconnected()) return;
             flow.ended(id);
-            if (agentFinished) release("電話已斷線");
+            finishWhenSettled();
         }
 
         private void agentEnded(String pending) {
             if (agentFinished) return;
             agentFinished = true;
-            save(pending);
-            if (contact.end() == PickupContact.End.DISCONNECTED) {
-                release("電話已斷線");
-            } else if (flow.state() == PickupCallFlow.State.READY) {
-                release("尚未撥號");
-            } else {
-                // Telecom may deliver this attempt after the audio service has already ended.
-                unbindAudio();
-                if (call == null) {
+            stopping = true;
+            if (contact.end() != PickupContact.End.DISCONNECTED && flow.state() != PickupCallFlow.State.READY
+                    && flow.state() != PickupCallFlow.State.UNOBSERVED) {
+                if (call != null) requestHangup();
+                else {
                     contact.awaitHangupControl();
                     notifyObservers();
-                } else requestHangup();
+                }
             }
+            unbindAudio();
+            reportWrites.execute(() -> {
+                save(pending);
+                handler.post(() -> {
+                    reportSettled = true;
+                    finishWhenSettled();
+                });
+            });
+        }
+
+        private void finishWhenSettled() {
+            if (!reportSettled || unbinding) return;
+            if (contact.end() == PickupContact.End.DISCONNECTED) release("電話已斷線");
+            else if (flow.state() == PickupCallFlow.State.READY || flow.state() == PickupCallFlow.State.UNOBSERVED) release("尚未撥號");
         }
 
         @Override public void stopAgent(String run) {
@@ -352,8 +400,12 @@ final class PickupCalls {
                 result(PendingReason.SIMULATION_STOPPED.report());
                 return;
             }
-            try { if (service != null) service.stop(); }
-            catch (RemoteException | RuntimeException failure) { onServiceDisconnected(null); }
+            stopping = true;
+            IProbe peer = service;
+            if (peer != null && !agentFinished) audioCleanup.execute(() -> {
+                try { peer.stop(); }
+                catch (RemoteException | RuntimeException failure) { handler.post(() -> onServiceDisconnected(null)); }
+            });
         }
 
         @Override public void status(String text) { PickupCalls.this.status(text); }
@@ -380,10 +432,11 @@ final class PickupCalls {
         }
 
         @Override public void result(String text) {
-            if (current != this) return;
-            save(text);
-            release(request.simulated() ? "模擬通話已結束" : contact.end() == PickupContact.End.DISCONNECTED
-                    ? "電話已斷線" : callStatus);
+            if (current != this || agentFinished) return;
+            if (request.simulated()) {
+                save(text);
+                release("模擬通話已結束");
+            } else agentEnded(text);
         }
 
         private void release(String finalStatus) {
@@ -396,8 +449,12 @@ final class PickupCalls {
         private void unbindAudio() {
             if (bound) {
                 bound = false;
-                try { Shizuku.unbindUserService(serviceArgs, this, true); }
-                catch (RuntimeException ignored) { /* Already disconnected. */ }
+                unbinding = true;
+                audioCleanup.execute(() -> {
+                    try { Shizuku.unbindUserService(serviceArgs, this, true); }
+                    catch (RuntimeException ignored) { /* Already disconnected. */ }
+                    finally { handler.post(() -> { unbinding = false; finishWhenSettled(); }); }
+                });
             }
         }
     }

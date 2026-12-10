@@ -56,6 +56,8 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         PickupConversation.Assessment assess(ReplyWindow.Reply reply) throws Exception;
         byte[] fixed(FixedPrompt prompt) throws Exception;
         byte[] readback(String line) throws Exception;
+        // Only a renderer with a known complete clip may authorize keyed confirmation.
+        default boolean providesCompleteReadback() { return false; }
         default boolean permitsAdditionalActionReadback() { return false; }
     }
 
@@ -75,6 +77,13 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
     private final KeypadAudio confirmationKeypad = new KeypadAudio();
     private final ExecutorService turnWorker = Executors.newSingleThreadExecutor();
     private InputSession microphone;
+    private Reception reception;
+    private boolean cancelBufferedPlayback;
+    private ReplyWindow.Turn interruptedQuestion;
+    private boolean playingSpeech;
+    private boolean measureOpeningStart;
+    private byte[] interruptionOnset;
+
     private int playedVersion;
     private byte[] arrangementAudio;
     private boolean disputedPress;
@@ -117,6 +126,143 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
                 return renderSpeech(api, key, line);
             }
         }, opening, bookingNumber, resultSink, System::nanoTime, metrics, stop);
+        reception = new Reception(api, key);
+    }
+
+    /** The greeting session decides when the remote speaker has yielded the floor. */
+    private final class Reception {
+        private final LiveSocket listener;
+        private final ByteArrayOutputStream startupAudio = new ByteArrayOutputStream();
+        private static final long QUIET_NANOS = TimeUnit.MILLISECONDS.toNanos(950);
+        private volatile boolean modelTookTurn;
+        private long lastVoice;
+        private boolean reportedListener;
+        private boolean reportedMic;
+
+
+        Reception(OpenAiApi api, String key) throws Exception {
+            JSONObject request = api.speechClip();
+            request.getJSONObject("session").put("instructions",
+                    "電話の相手は日本のホテルのフロントです。挨拶が終わるまで黙って聞いてください。"
+                    + "挨拶の途中の間に割り込まず、話し終わったら短く「はい」と一度だけ声で応じてください。");
+            listener = new LiveSocket(api.model(), key, request) {
+                @Override void onEvent(String type, JSONObject event) throws Exception {
+                    if (modelTookTurn) return;
+                    // This is the model's reply, not a partial transcript of the hotel's speech.
+                    if (type.equals("session.output_transcript.delta")
+                            && event.optString("delta").codePoints().anyMatch(Character::isLetter)) {
+                        phase("greeting_model_text");
+                        modelTookTurn = true;
+                    } else if (type.equals("session.output_audio.delta")) {
+                        byte[] samples = audio(event);
+                        if (audible(samples, samples.length)) {
+                            phase("greeting_model_audio");
+                            modelTookTurn = true;
+                        }
+                    }
+                }
+            };
+        }
+
+        void receive(byte[] pcm, int length) throws Exception {
+            boolean voice = speechEnergy(pcm, length);
+            if (voice) lastVoice = clock.getAsLong();
+            if (!listener.ready()) {
+                if (startupAudio.size() + length > 192000) throw new IOException("Greeting connection timed out");
+                startupAudio.write(pcm, 0, length);
+                return;
+            }
+            if (!reportedListener) {
+                reportedListener = true;
+                phase("greeting_socket_ready");
+            }
+            if (startupAudio.size() != 0) {
+                byte[] backlog = startupAudio.toByteArray();
+                startupAudio.reset();
+                for (int i = 0; i < backlog.length; i += 6400) {
+                    byte[] block = java.util.Arrays.copyOfRange(backlog, i, Math.min(i + 6400, backlog.length));
+                    listener.append(block, block.length);
+                }
+            }
+            listener.append(pcm, length);
+        }
+
+        boolean readyToSpeak(long now) throws IOException {
+            if (!reportedMic && microphone.ready()) {
+                reportedMic = true;
+                phase("reply_socket_ready");
+            }
+            if (now - origin > TimeUnit.SECONDS.toNanos(25)) throw new IOException("No completed hotel greeting");
+            // Both the model's turn and a quiet line are required. Previously queued audio
+            // is the verified opening for this stay; the model's timing cue is never played.
+            if (!modelTookTurn || lastVoice == 0 || now - lastVoice < QUIET_NANOS
+                    || !microphone.ready()) return false;
+            metrics.phase("greeting_quiet_eligible", TimeUnit.NANOSECONDS.toMillis(lastVoice + QUIET_NANOS - origin));
+            phase("greeting_playback_authorized");
+            listener.shutdown();
+            reception = null;
+            measureOpeningStart = true;
+            phase("hotel_greeting_finished");
+            return true;
+        }
+    }
+
+    static boolean speechEnergy(byte[] pcm, int length) {
+        long energy = 0;
+        for (int i = 0; i + 1 < length; i += 2) {
+            int sample = (short)((pcm[i] & 255) | pcm[i+1] << 8);
+            energy += (long)sample * sample;
+        }
+        return length >= 2 && energy >= (long)(length / 2) * 180 * 180;
+    }
+
+    @Override public synchronized boolean takeDownlink(byte[] pcm, int length) throws Exception {
+        if (reception != null) {
+            reception.receive(pcm, length);
+            return true;
+        }
+        if (playingSpeech) {
+            if (!speechEnergy(pcm, length)) {
+                interruptionOnset = null;
+            } else if (interruptionOnset == null) {
+                interruptionOnset = java.util.Arrays.copyOf(pcm, length);
+            } else {
+                byte[] first = interruptionOnset;
+                interruptionOnset = null;
+                playingSpeech = false;
+                playback.clear();
+                cancelBufferedPlayback = true;
+                phase("agent_playback_interrupted");
+                if (queuedQuestion != null) {
+                    if (queuedQuestion.question().purpose() == PickupConversation.QuestionPurpose.ARRANGEMENT) {
+                        // An interrupted readback cannot authorize a confirmation key.
+                        queuedQuestion = null;
+                        replyWindow.close();
+                        pendingReason = PendingReason.READBACK_UNVERIFIED;
+                        conversation.endPending(pendingReason);
+                        saveFinalReport();
+                    } else {
+                        openReplyWindow(queuedQuestion);
+                        interruptedQuestion = replyWindow.turn();
+                        captureReplyAudio(first, first.length);
+                        captureReplyAudio(pcm, length);
+                    }
+                }
+            }
+            return true;
+        }
+        if (interruptedQuestion != null && interruptedQuestion == replyWindow.turn()
+                && replyWindow.receivingAudio()) {
+            captureReplyAudio(pcm, length);
+            return true;
+        }
+        return false;
+    }
+
+    @Override public synchronized boolean takePlaybackInterruption() {
+        boolean pending = cancelBufferedPlayback;
+        cancelBufferedPlayback = false;
+        return pending;
     }
 
     OpenAiLive(Turns turns, byte[] opening, String bookingNumber, ResultSink resultSink, LongSupplier clock) throws Exception {
@@ -134,15 +280,17 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
     }
 
     static byte[] arrivalOpening(OpenAiApi api, String key, JSONObject trip, String line) throws Exception {
-        Spoken clip = render(new Clip(api.model(), key, api.speechClip(line), MAX_OPENING_BYTES), 28,
-                caption -> JapaneseSpeech.normalize(caption).endsWith("ますか"));
-        if (!api.verifyOpening(key, trip, clip.caption())) throw new IOException("Arrival notice incomplete");
+        Spoken clip = render(new Clip(api, key, line, MAX_OPENING_BYTES), 28,
+                caption -> JapaneseSpeech.normalize(caption).endsWith("か"));
+        if (!JapaneseSpeech.normalize(line).equals(JapaneseSpeech.normalize(clip.caption()))
+                && !api.verifyOpening(key, trip, clip.caption())) throw new IOException("Arrival notice incomplete");
         return clip.pcm();
     }
 
     @Override public synchronized void open() {
         origin = clock.getAsLong();
         playback.start(origin);
+        if (reception != null) reception.listener.connect();
         microphone.connect();
     }
 
@@ -175,21 +323,29 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
     }
 
     @Override public synchronized void playbackDrained() {
+        if (reception != null) return;
         boolean wasDrained = playback.drained();
         playback.playedOut();
+        if (playback.drained()) {
+            playingSpeech = false;
+            interruptionOnset = null;
+        }
         if (!wasDrained && playback.drained() && !busy && !finishing && (localReplayDeadline != 0 || microphone.ready())
                 && queuedQuestion != null && conversation.stage() != PickupConversation.Stage.CLOSED) {
-            var played = queuedQuestion;
-            queuedQuestion = null;
-            playedVersion = played.readbackVersion();
-            disputedPress = false;
             phase("agent_playback_drained");
-            if (played.question().purpose() == PickupConversation.QuestionPurpose.ARRANGEMENT)
-                conversation.readbackPlayed(played.readbackVersion());
-            var turn = new ReplyWindow.Turn(played.question(), conversation.stage(), conversation.candidate());
-            replyWindow.open(microphone, turn, clock.getAsLong());
-            confirmationKeypad.reset();
+            if (queuedQuestion.question().purpose() == PickupConversation.QuestionPurpose.ARRANGEMENT)
+                conversation.readbackPlayed(queuedQuestion.readbackVersion());
+            openReplyWindow(queuedQuestion);
         }
+    }
+
+    private void openReplyWindow(PlayedQuestion question) {
+        queuedQuestion = null;
+        playedVersion = question.readbackVersion();
+        disputedPress = false;
+        var turn = new ReplyWindow.Turn(question.question(), conversation.stage(), conversation.candidate());
+        replyWindow.open(microphone, turn, clock.getAsLong());
+        confirmationKeypad.reset();
     }
 
     @Override public synchronized void capture(byte[] pcm, int length) throws Exception {
@@ -247,7 +403,8 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         replyWindow.captureGap();
     }
 
-    @Override public synchronized byte[] playback() {
+    @Override public synchronized byte[] playback() throws IOException {
+        if (reception != null && !reception.readyToSpeak(clock.getAsLong())) return null;
         if (finishing || busy || turnFailure != null
                 || (conversation.stage() != PickupConversation.Stage.CLOSED && localReplayDeadline == 0 && !microphone.ready())) return null;
         if (replyWindow.awaitingDecision() && replyWindow.invalidated()) {
@@ -255,7 +412,14 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
             return null;
         }
         byte[] frame = playback.next();
-        if (frame != null && replyWindow.awaitingDecision()) replyWindow.close();
+        if (frame != null) {
+            playingSpeech = true;
+            if (measureOpeningStart && speechEnergy(frame, frame.length)) {
+                measureOpeningStart = false;
+                phase("greeting_first_voiced_frame");
+            }
+            if (replyWindow.awaitingDecision()) replyWindow.close();
+        }
         return frame;
     }
 
@@ -280,6 +444,7 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         pendingReply = pending;
         // Initial and supplemental replies keep the same submitted text as before.
         var observed = turn.confirming() ? null : replyWindow.observed(source);
+        if (observed != null) replyWindow.submitted();
         turnWorker.execute(() -> assessReply(source, observed, pending));
     }
 
@@ -293,10 +458,15 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
                 synchronized (this) {
                     if (sealed || pendingReply != pending || !beforeDeadline(pending.deadline())) return;
                     observed = replyWindow.completed(source, proof);
+                    replyWindow.submitted();
                     if (observed == null) {
                         // Keep incomplete captions on-device. They can only propose a fresh readback.
                         var candidate = replyWindow.observed(source);
-                        if (candidate != null) assessment = PickupFacts.localCorrection(candidate);
+                        if (candidate != null) {
+                            assessment = PickupFacts.localCorrection(candidate);
+                            if (assessment == PickupConversation.Unclear.INSTANCE
+                                    && !ReplyWindow.standaloneYes(candidate.transcript())) assessment = null;
+                        }
                         return;
                     }
                 }
@@ -328,7 +498,7 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         if (!pending.outcome().isDone()) return;
         var assessment = pending.outcome().getNow(null);
         if (disputedPress && !finishing && pending.turn().askingForAgreement()
-                && (assessment == null || assessment == PickupConversation.Unclear.INSTANCE)) {
+                && assessment == PickupConversation.Unclear.INSTANCE) {
             replayOrStop();
             return;
         }
@@ -371,6 +541,12 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
             // A complete pickup readback would add hotel instructions to the voice service request.
             conversation.endPending(PendingReason.ACTION_NOT_READ_BACK);
             speech = PickupConversation.Silence.INSTANCE;
+        }
+        if (speech instanceof PickupConversation.Readback arrangement
+                && arrangement.purpose() == PickupConversation.QuestionPurpose.ARRANGEMENT
+                && !turns.providesCompleteReadback()) {
+            conversation.endPending(PendingReason.READBACK_UNVERIFIED);
+            speech = FixedPrompt.THANKS;
         }
         saveFinalReport();
         if (savedReport != null || finishing) replyWindow.close();
@@ -507,7 +683,7 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         IOException rejected = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                Spoken speech = render(new Clip(api.model(), key, api.speechClip(line), 240000), 14,
+                Spoken speech = render(new Clip(api, key, line, 240000), 14,
                         caption -> sameEnding(expected, JapaneseSpeech.normalize(caption)));
                 String actual = JapaneseSpeech.normalize(speech.caption());
                 String keyInstruction = PickupConversation.CONFIRMATION_KEY_INSTRUCTION;
@@ -563,7 +739,8 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
             replyWindow.close();
         }
         turnWorker.shutdownNow();
-        microphone.shutdown();
+        try { if (reception != null) reception.listener.shutdown(); }
+        finally { microphone.shutdown(); }
     }
 
     private static boolean audible(byte[] pcm, int length) {
@@ -574,7 +751,7 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         return false;
     }
 
-    private static byte[] audio(JSONObject event) throws Exception {
+    static byte[] audio(JSONObject event) throws Exception {
         byte[] waveform = Base64.decode(event.getString("delta"), Base64.DEFAULT);
         if (waveform.length > 48000) throw new IOException("Voice frame too large");
         return MuLaw.decode(waveform);
@@ -587,9 +764,18 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         private long lastOutput;
         private long lastSpeech;
 
-        Clip(String model, String key, JSONObject startup, int byteLimit) {
-            super(model, key, startup);
+        private final String speak;
+
+        Clip(OpenAiApi api, String key, String line, int byteLimit) throws org.json.JSONException {
+            super(api.model(), key, api.speechClip());
+            speak = new JSONObject().put("type", "session.commentary.append")
+                    .put("delegation_id", JSONObject.NULL).put("content", line).toString();
             this.byteLimit = byteLimit;
+        }
+
+        @Override void start() throws Exception {
+            super.start();
+            send(speak);
         }
 
         @Override synchronized void onEvent(String type, JSONObject event) throws Exception {
@@ -616,7 +802,7 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         }
     }
 
-    private abstract static class LiveSocket extends WebSocketClient implements InputSession {
+    abstract static class LiveSocket extends WebSocketClient implements InputSession {
         private final CountDownLatch opened = new CountDownLatch(1);
         private final CountDownLatch completed = new CountDownLatch(1);
         private final JSONObject startup;
@@ -696,6 +882,8 @@ final class OpenAiLive implements ProbeSession.LiveAudio, AutoCloseable {
         @Override public boolean ready() {
             return failure == null && started && isOpen();
         }
+
+        String failure() { return failure; }
 
         private void requireReady() throws IOException {
             if (!ready()) {

@@ -4,4 +4,6 @@
 
 測試使用合成音訊、假通話與本機 Java 程式，涵蓋收音、播放、逾時釋放、接送問答、SIM 交接和回報保存。若有本機的原始 PCM 重播資料，可用 `PIXEL_REPLY_PCM_FIXTURES` 指向內含 `yes.pcm` 和 `tail.pcm` 的目錄，重播日文「はい」及延遲更正。未設定時，這組選用案例會略過。
 
+以固定亂數重播 512 組通話事件順序，並測樓層、航廈、時刻與等候時間的完整及截斷引文。
+
 執行 `gradle --offline :app:assembleDebug :app:assembleDebugAndroidTest` 可建置手機 APK 與裝置驗收 APK。Pixel 實際通話的驗證範圍見[驗證紀錄](VALIDATION.md)。

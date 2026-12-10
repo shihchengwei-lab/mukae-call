@@ -63,11 +63,7 @@ final class PickupConversation {
     }
     enum Silence implements Speech { INSTANCE }
 
-    record Place(String siteJa, String siteZh, Integer terminal, Integer floor,
-                 String landmarkJa, String landmarkZh, String exitJa, String exitZh) {
-        Place(String siteJa, String siteZh, Integer terminal, Integer floor, String landmarkJa, String landmarkZh) {
-            this(siteJa, siteZh, terminal, floor, landmarkJa, landmarkZh, "", "");
-        }
+    record Place(String siteJa, Integer terminal, Integer floor, String landmarkJa, String exitJa) {
         private static final String NUMBER = "[0-9０-９〇零一二三四五六七八九十百]+";
         private static final String TERMINAL = "(?:第[ \\u3000]*)?" + NUMBER
                 + "[ \\u3000]*(?:旅客)?(?:ターミナル|航[廈厦站])";
@@ -75,9 +71,7 @@ final class PickupConversation {
 
         Place {
             siteJa = withoutNumberedParts(siteJa, terminal, floor);
-            siteZh = withoutNumberedParts(siteZh, terminal, floor);
             landmarkJa = withoutNumberedParts(landmarkJa, terminal, floor);
-            landmarkZh = withoutNumberedParts(landmarkZh, terminal, floor);
         }
 
         private static String withoutNumberedParts(String label, Integer terminal, Integer floor) {
@@ -93,8 +87,8 @@ final class PickupConversation {
         }
 
         String chinese() {
-            return join("、", siteZh, terminal == null ? "" : "第 " + terminal + " 航廈",
-                    floor == null ? "" : floorLabel(" 樓"), exitZh, landmarkZh);
+            return join("、", siteJa, terminal == null ? "" : "第 " + terminal + " 航廈",
+                    floor == null ? "" : floorLabel(" 樓"), exitJa, landmarkJa);
         }
 
         private String floorLabel(String unit) {
@@ -194,8 +188,7 @@ final class PickupConversation {
         AGENT_NOT_STARTED("未能啟動 AI 通話。"),
         NO_REPORT("未取得完整的通話回報。"),
         SIMULATION_STOPPED("模擬通話已停止。"),
-        NOTICE_INTERRUPTED("電話在同意告知播完前結束，或通話音訊未能啟動。"),
-        NO_CONSENT("未收到對方按 1 同意將音訊交給 AI。"),
+        READBACK_UNVERIFIED("無法核實日文覆誦音訊完整，尚未確認接送安排。"),
         CONFIRMATION_INCOMPLETE("未取得完整的旅館確認答覆。"),
         ARRANGEMENT_UNCONFIRMED("旅館尚未清楚確認接送安排。"),
         ACTION_NOT_READ_BACK("接送安排包含尚未覆誦確認的旅客指示。"),
@@ -283,7 +276,7 @@ final class PickupConversation {
     }
     enum Unclear implements Assessment { INSTANCE }
     private static final Arrangement UNKNOWN = new Arrangement(
-            new Place("", "", null, null, "", ""), Kind.UNKNOWN, UnspecifiedTime.UNKNOWN, "", "");
+            new Place("", null, null, "", ""), Kind.UNKNOWN, UnspecifiedTime.UNKNOWN, "", "");
     private final String bookingNumber;
     private final Place arrivalStop;
     private Turn turn = Answer.INSTANCE;

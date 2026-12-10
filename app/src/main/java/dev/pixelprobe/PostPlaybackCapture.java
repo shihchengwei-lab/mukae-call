@@ -35,7 +35,13 @@ final class PostPlaybackCapture {
     }
 
     void deliver(ProbeSession.LiveAudio live, byte[] pcm, int bytes) throws Exception {
-        if (read(bytes)) live.capture(pcm, bytes);
+        deliver(live, pcm, bytes, false);
+    }
+
+    void deliver(ProbeSession.LiveAudio live, byte[] pcm, int bytes, boolean alreadyConsumed) throws Exception {
+        boolean eligible = read(bytes);
+        if (alreadyConsumed) return;
+        if (eligible) live.capture(pcm, bytes);
         else if (drainedAt != Long.MAX_VALUE && nextSample > lastBeforeDrain) live.uncertainCapture(pcm, bytes);
         else live.discardedCapture(pcm, bytes);
     }

@@ -11,7 +11,7 @@ final class ArrivalSimulation {
     static String report(ArrivalRoute route) {
         var conversation = new PickupConversation("", route.place());
         var dispatch = new PickupConversation.Arrangement(
-                new PickupConversation.Place("", "", null, null, "", ""), PickupConversation.Kind.PICKUP,
+                new PickupConversation.Place("", null, null, "", ""), PickupConversation.Kind.PICKUP,
                 PickupConversation.UnspecifiedTime.UNKNOWN, "", "");
         conversation.advance(new PickupConversation.Details(dispatch));
         int version = conversation.readbackVersion();

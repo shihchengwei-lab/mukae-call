@@ -8,5 +8,5 @@ interface IProbe {
     void stop() = 2;
     String snapshot() = 3;
     int liveProgress() = 7;
-    boolean startLive(String apiKey, in byte[] opening, in byte[] notice, String bookingNumber, String stop, IBinder owner, ILiveResult result) = 6;
+    boolean startLive(String apiKey, String arrivalNotice, IBinder owner, ILiveResult result) = 8;
 }

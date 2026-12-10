@@ -41,6 +41,11 @@ final class ReplyWindow {
 
     }
 
+    static Reply observedDialogue(String hotel) {
+        return new Reply(new Turn(PickupConversation.Question.opening(), PickupConversation.Stage.ANSWER, null),
+                hotel, false);
+    }
+
     private Object source;
     private Turn turn;
     private long opened;
@@ -59,6 +64,7 @@ final class ReplyWindow {
         lastCaption = now;
         heardSpeech = false;
         inputEnded = false;
+        submitted = false;
         interrupted = false;
         text.setLength(0);
     }
@@ -74,7 +80,9 @@ final class ReplyWindow {
     boolean heardSpeech() { return active() && heardSpeech; }
     boolean receivingAudio() { return active() && !inputEnded; }
 
+    private boolean submitted;
     void endInput() { inputEnded = true; }
+    void submitted() { submitted = true; }
     boolean awaitingDecision() { return active() && inputEnded; }
 
     void captureGap() {
@@ -96,6 +104,8 @@ final class ReplyWindow {
     boolean caption(Object transport, String fragment, long now) {
         if (!active() || source != transport || !heardSpeech) return true;
         if (fragment.length() > 4000 - text.length()) return false;
+        if (fragment.isEmpty()) return true;
+        if (submitted) interrupted = true;
         text.append(fragment);
         lastCaption = now;
         return true;

@@ -24,19 +24,12 @@ final class KeypadAudio {
         quietBeforeKey = false;
     }
 
-    boolean observeRelease(byte[] pcm, int length) {
-        for (int from = 0; from < length && !quietBeforeKey;) {
-            from += buffer(pcm, from, length);
-            if (filled == audio.length) {
-                quietBeforeKey = classify(false) == Frame.QUIET;
-                filled = 0;
-            }
-        }
-        return quietBeforeKey;
+    boolean capture(byte[] pcm, int length, Frame key, AudioSink sink) throws Exception {
+        return capture(pcm, 0, length, key, sink);
     }
 
-    boolean capture(byte[] pcm, int length, Frame key, AudioSink sink) throws Exception {
-        for (int from = 0; from < length;) {
+    private boolean capture(byte[] pcm, int from, int length, Frame key, AudioSink sink) throws Exception {
+        while (from < length) {
             from += buffer(pcm, from, length);
             if (filled != audio.length) continue;
             filled = 0;
@@ -56,12 +49,17 @@ final class KeypadAudio {
         return count;
     }
 
-    private Frame classify(boolean confirmKey) {
+    private double energy() {
         double energy = 0;
         for (int i = 0; i < audio.length; i += 2) {
             double sample = sample(i);
             energy += sample * sample;
         }
+        return energy;
+    }
+
+    private Frame classify(boolean confirmKey) {
+        double energy = energy();
         if (energy < SAMPLES * 250.0 * 250.0) return Frame.QUIET;
         double low = power(LOW), one = power(ONE), two = power(TWO);
         double scale = energy * SAMPLES;

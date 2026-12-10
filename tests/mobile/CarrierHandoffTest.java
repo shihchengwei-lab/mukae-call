@@ -13,19 +13,25 @@ public final class CarrierHandoffTest {
         if (!condition) throw new AssertionError(message);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         var telecom = new TelecomManager();
-        var calls = PickupCalls.get(new Context() {
+        var calls = new PickupCalls(new Context() {
             @Override public <T> T getSystemService(Class<T> type) {
                 return type.cast(type == TelecomManager.class ? telecom : new RoleManager());
             }
-        });
-        var stay = new Stay(new ArrivalRoute("demo", "Demo", "+81555622111", "テスト駅"), "Sample", "5284", 2, 0);
-        var request = new PickupForm.Live(stay, "sk-" + "x".repeat(24), new byte[2], new byte[2]);
+        }, Runnable::run, Runnable::run, Runnable::run);
+        var stay = new Stay(new ArrivalRoute("demo", "Demo", "+886900000001", "テスト駅"), "Sample", "5284", 2, 0);
+        var request = new PickupForm.Live(stay, "sk-" + "x".repeat(24));
+        calls.start(request);
+        telecom.occupied = true;
+        Shizuku.connection.onServiceConnected(null, null);
+        check(!calls.busy() && telecom.dials == 0 && IProbe.audio.starts == 0,
+                "A competing call arrived during bind but a SIM dial was issued");
+        telecom.occupied = false;
         var contact = calls.start(request);
         var audio = Shizuku.connection;
         audio.onServiceConnected(null, null);
-        check(telecom.dials == 1, "Expected one SIM dial");
+        check(telecom.dials == 1 && "+886900000001".equals(telecom.address.getSchemeSpecificPart()), "Incorrect SIM destination");
         audio.onServiceDisconnected(null);
         check(calls.activeContact() == contact, "Submitted SIM call lost before Telecom delivered control");
         check(calls.start(request) == null, "Second attempt accepted");
@@ -70,6 +76,18 @@ public final class CarrierHandoffTest {
             check(!calls.busy() && calls.report().equals(unknown), "Disconnect rewrote the timeout result");
         }
 
+        telecom.throwAfterSubmit = true;
+        var lostAck = calls.start(request);
+        Shizuku.connection.onServiceConnected(null, null);
+        int acceptedDials = telecom.dials, beforeHangups = call.hangups;
+        check(calls.busy() && calls.start(request) == null && lostAck.message().contains("電話畫面"),
+                "Lost carrier acknowledgement released dial authority");
+        call.details.marker = telecom.marker;
+        calls.telecomEvent(call, false, false);
+        calls.telecomEvent(call, true, false);
+        check(!calls.busy() && telecom.dials == acceptedDials && call.hangups == beforeHangups + 1
+                && IProbe.audio.starts == 0, "Late carrier handle was lost or redialed");
+        telecom.throwAfterSubmit = false;
         int priorDials = telecom.dials, priorHangups = call.hangups;
         calls.start(request);
         Shizuku.connection.onServiceConnected(null, null);
@@ -82,6 +100,53 @@ public final class CarrierHandoffTest {
         calls.telecomEvent(call, false, false);
         Handler.fire(45000);
         check(telecom.dials == priorDials + 1 && IProbe.audio.starts == 1 && call.hangups == priorHangups, "Normal handoff failed");
+        for (boolean blockPoll : new boolean[]{false, true}) {
+            Handler.timers.clear();
+            var writes = new java.util.ArrayDeque<Runnable>();
+            var ipc = new java.util.ArrayDeque<Runnable>();
+            var isolated = new PickupCalls(new Context() {
+                @Override public <T> T getSystemService(Class<T> type) {
+                    return type.cast(type == TelecomManager.class ? telecom : new RoleManager());
+                }
+            }, ipc::add, Runnable::run, writes::add);
+            var held = isolated.start(request);
+            Shizuku.connection.onServiceConnected(null, null);
+            call.details.marker = telecom.marker;
+            call.details.state = Call.STATE_ACTIVE;
+            int hangups = call.hangups;
+            isolated.telecomEvent(call, false, false);
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var resume = new java.util.concurrent.CountDownLatch(1);
+            Runnable block = () -> {
+                entered.countDown();
+                try { resume.await(); } catch (InterruptedException e) { throw new AssertionError(e); }
+            };
+            if (blockPoll) {
+                ipc.remove().run();
+                Handler.fire(300);
+                IProbe.audio.onPoll = block;
+            } else IProbe.audio.onStart = block;
+            Thread worker = new Thread(ipc.remove());
+            worker.setDaemon(true);
+            worker.start();
+            try {
+                check(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "No blocked Binder transaction");
+                Handler.fire(120000);
+                check(call.hangups == hangups + 1 && writes.size() == 1,
+                        "Hangup waited for Binder or the pending report write");
+                Handler.fire(8000);
+                check(held.message().contains("電話畫面"), "Disk delay hid the unconfirmed hangup");
+                isolated.telecomEvent(call, true, false);
+                writes.remove().run();
+                check(!isolated.busy() && held.report().startsWith("待確認"), "Missing terminal result");
+            } finally {
+                resume.countDown();
+                worker.join(2000);
+                IProbe.audio.onPoll = IProbe.audio.onStart = () -> {};
+            }
+            Handler.fire(300);
+            check(ipc.isEmpty() && call.hangups == hangups + 1, "Late reply restarted a retired attempt");
+        }
         System.out.println("Offline SIM handoff passed");
     }
 }

@@ -48,17 +48,8 @@ public final class PickupFormRequestTest {
         var activity = new Activity();
         check(ArrivalRoutes.load(activity).size() == 1, "Fictional route shipped in public assets");
 
-        var spoken = new ArrayList<String>();
         var requests = new ArrayList<PickupForm.Ready>();
-        var form = new PickupForm(activity, new LinearLayout(), new LinearLayout(), new LinearLayout(), () -> {}, (name, task) -> task.run(),
-                new PickupForm.OpeningAudio() {
-            public byte[] opening(OpenAiApi api, String key, JSONObject trip, String line) throws Exception {
-                check(trip.getString("booking_number").equals("M-0702"), "Wrong reservation for verification");
-                spoken.add(line);
-                return new byte[320];
-            }
-            public byte[] notice(OpenAiApi api, String key) { return new byte[320]; }
-        });
+        var form = new PickupForm(activity, new LinearLayout(), new LinearLayout(), new LinearLayout(), () -> {});
         var guest = field(form, "bookingName", EditText.class);
         var number = field(form, "bookingNumber", EditText.class);
         var people = field(form, "partySize", Spinner.class);
@@ -80,21 +71,11 @@ public final class PickupFormRequestTest {
         form.prepareArrival(requests::add);
         var sim = requests.get(0);
         String text = field(form, "status", TextView.class).getText().toString();
-        for (byte[] invalid : new byte[][] {null, {}, {0}, new byte[ConsentAudio.MAX_BYTES + 2]}) {
-            try {
-                new PickupForm.Live(sim.stay(), "sk-" + "x".repeat(20), new byte[2], invalid);
-                throw new AssertionError("Incomplete notice allowed");
-            } catch (IllegalArgumentException expected) {}
-        }
-        try {
-            new PickupForm.Live(sim.stay(), "sk-" + "x".repeat(20), null, new byte[2]);
-            throw new AssertionError("Missing opening allowed");
-        } catch (IllegalArgumentException expected) {}
-        check(sim.simulated() && sim.stay().route().phone().equals("+81555622111") && spoken.isEmpty(), "Simulation reached speech service");
+        check(sim.simulated() && sim.stay().route().phone().equals("+81555622111"), "Wrong simulation route");
         check(text.contains("富士山山中湖（ホテルマウント富士入口）") && text.contains("到着しました")
                 && text.contains("山田テスト") && text.contains("0、7、0、1") && text.contains("2名")
                 && text.contains("荷物はありません"), "Incorrect arrival notice");
-        var emptyPlace = new PickupConversation.Place("", "", null, null, "", "");
+        var emptyPlace = new PickupConversation.Place("", null, null, "", "");
         for (PickupConversation.Timing timing : new PickupConversation.Timing[]{
                 PickupConversation.UnspecifiedTime.UNKNOWN, new PickupConversation.ArrivalDelay(8)}) {
             var dialogue = new PickupConversation(sim.stay().number(), sim.stay().route().place());
@@ -148,7 +129,7 @@ public final class PickupFormRequestTest {
         var routes = field(form, "routePicker", Spinner.class);
         field(form, "add", Button.class).performClick();
         field(form, "hotel", EditText.class).setText("架空旅館");
-        field(form, "phone", EditText.class).setText("+81100000001");
+        field(form, "phone", EditText.class).setText("+886900000001");
         field(form, "stop", EditText.class).setText("架空湖東口");
         check(!form.canStart() && guest.getText().length()==0 && number.getText().length()==0
                 && bags.getSelectedItemPosition()==0 && people.getSelectedItemPosition()==0
@@ -163,13 +144,13 @@ public final class PickupFormRequestTest {
         form.prepareArrival(requests::add);
         var other = requests.get(1).stay();
         String otherText = field(form, "status", TextView.class).getText().toString();
-        check(other.route().phone().equals("+81100000001") && otherText.contains("架空湖東口")
+        check(other.route().phone().equals("+886900000001") && otherText.contains("架空湖東口")
                 && otherText.contains("架空花子") && otherText.contains("9、9、0、2") && otherText.contains("4名")
                 && otherText.contains("3個") && !otherText.contains(sim.stay().guest())
                 && !otherText.contains(sim.stay().route().stop()), "Wrong second arrival notice");
         String scopeA = CallReports.scope(sim.stay().route(), true);
         String scopeB = CallReports.scope(other.route(), true);
-        String secondReport = simulate(requests.get(1), "+81100000001");
+        String secondReport = simulate(requests.get(1), "+886900000001");
         check(archive.begin("B", other.route(), true) && archive.report(scopeB).isEmpty()
                 && archive.save("A", "late") == PickupResultStore.Save.STALE
                 && archive.save("B", secondReport) == PickupResultStore.Save.STORED
@@ -197,9 +178,9 @@ public final class PickupFormRequestTest {
         form.prepareArrival(requests::add);
         form.prepareArrival(requests::add);
         activity.ui.remove(0).run();
-        check(requests.size()==3 && !requests.get(2).simulated() && spoken.size()==1
-                && spoken.get(0).contains("見本花子") && spoken.get(0).contains("3名")
-                && spoken.get(0).contains("荷物は2個"), "Edited data or duplicate submit");
+        check(requests.size()==3 && !requests.get(2).simulated()
+                && requests.get(2).stay().opening().contains("見本花子") && requests.get(2).stay().opening().contains("3名")
+                && requests.get(2).stay().opening().contains("荷物は2個"), "Edited data or duplicate submit");
         manager.setSelection(1);
         check(form.managedRoute().equals(other.route()) && form.route().equals(sim.stay().route()), "Settings selection changed home");
         check(!form.deleteManaged(sim.stay().route().id()), "Accepted stale delete target");

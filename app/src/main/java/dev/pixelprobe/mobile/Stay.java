@@ -9,7 +9,7 @@ record Stay(ArrivalRoute route, String guest, String number, int people, int bag
     }
     @Override public String toString() { return route.hotel() + " · " + number.substring(Math.max(0, number.length()-4)) + " · " + route.stop(); }
     String opening() {
-        return "宿泊者に代わってお電話しているAIです。予約名は" + guest + "です。"
+        return "宿泊者に代わって送迎のお願いでお電話しているAIアシスタントです。予約名は" + guest + "です。"
                 + PickupConversation.bookingNumberLine(number) + people + "名で、"
                 + (bags == 0 ? "荷物はありません。" : "荷物は" + bags + "個です。")
                 + route.stop() + "に到着しました。お迎えをお願いできますか。";

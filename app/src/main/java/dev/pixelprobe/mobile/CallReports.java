@@ -35,13 +35,12 @@ final class CallReports {
                         .putString("hotel/" + id, hotel).putString("call_status", "").commit();
             }
             public boolean write(String report) {
-                return disk.edit().putString("report/" + run, report).commit();
+                return disk.edit().putString("report/" + run, report).putString("place_format/" + run, "1").commit();
             }
         }, run, disk.getString("report/" + run, null));
     }
 
     synchronized PickupResultStore.Save save(String run, String text) { return current.save(run, text); }
-    void writeStatus(Runnable write) { current.writeStatus(write); }
     String currentReport() { return current.report(); }
     boolean selected(String selectedScope) { return scope.equals(selectedScope); }
 
@@ -61,6 +60,8 @@ final class CallReports {
         String stamp = disk.getString("time/" + run, "");
         String when = stamp.isEmpty() ? "時間未記錄" : new java.text.SimpleDateFormat(
                 "yyyy/MM/dd HH:mm:ss", java.util.Locale.TAIWAN).format(new java.util.Date(Long.parseLong(stamp)));
+        if ("實撥".equals(mode) && !text.isBlank() && disk.getString("place_format/" + run, "").isEmpty())
+            label += "（舊版回報，集合指示請另行確認）";
         return label + " · " + mode + " · " + when + "\n" + disk.getString("hotel/" + run, "")
                 + "\n" + (text.isBlank() ? "尚未取得回報。" : text);
     }
@@ -115,7 +116,7 @@ final class CallReports {
         for (var field : disk.getAll().entrySet()) {
             if (!field.getKey().startsWith("scope/") || !scope.equals(field.getValue())) continue;
             String run = field.getKey().substring(6);
-            for (String prefix : new String[]{"scope/", "previous/", "report/", "time/", "hotel/"})
+            for (String prefix : new String[]{"scope/", "previous/", "report/", "time/", "hotel/", "place_format/"})
                 changes.remove(prefix + run);
         }
         if (scope.equals(disk.getString("active_scope", ""))) changes.remove("active_scope").remove("active_run");

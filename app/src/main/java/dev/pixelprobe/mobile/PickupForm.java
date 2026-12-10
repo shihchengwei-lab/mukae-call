@@ -16,11 +16,9 @@ import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BiConsumer;
 
 final class PickupForm {
     sealed interface Ready permits Simulation, Live {
@@ -35,27 +33,19 @@ final class PickupForm {
     static final class Live implements Ready {
         private final Stay stay;
         final String key;
-        final byte[] opening, notice;
 
-        Live(Stay stay, String key, byte[] opening, byte[] notice) {
+        Live(Stay stay, String key) {
             this.stay = java.util.Objects.requireNonNull(stay);
-            if (!validKey(key) || !validClip(opening, OpenAiLive.MAX_OPENING_BYTES)
-                    || !validClip(notice, ConsentAudio.MAX_BYTES))
-                throw new IllegalArgumentException("Incomplete live call audio or credentials");
+            if (!validKey(key))
+                throw new IllegalArgumentException("Invalid live call key");
             this.key = key;
-            this.opening = opening;
-            this.notice = notice;
         }
         public Stay stay() { return stay; }
-        static boolean validClip(byte[] pcm, int max) {
-            return pcm != null && pcm.length > 0 && pcm.length <= max && pcm.length % 2 == 0;
-        }
     }
 
     private final Activity activity;
     private final Runnable changed;
-    private final BiConsumer<String, Runnable> background;
-    private final OpeningAudio openingAudio;
+
     private final EditText key;
     // The saved choice configures the next request. An existing call owns its own booking and mode.
     private final android.content.SharedPreferences callSettings;
@@ -79,28 +69,10 @@ final class PickupForm {
     private boolean preparing;
     private int revision;
 
-    interface OpeningAudio {
-        byte[] opening(OpenAiApi api, String key, JSONObject trip, String line) throws Exception;
-        byte[] notice(OpenAiApi api, String key) throws Exception;
-    }
-
     PickupForm(Activity activity, LinearLayout home, LinearLayout panel, LinearLayout advanced, Runnable changed) {
-        this(activity, home, panel, advanced, changed, (name, task) -> new Thread(task, name).start(), new OpeningAudio() {
-            public byte[] opening(OpenAiApi api, String key, JSONObject trip, String line) throws Exception {
-                return OpenAiLive.arrivalOpening(api, key, trip, line);
-            }
-            public byte[] notice(OpenAiApi api, String key) throws Exception {
-                return OpenAiLive.renderSpeech(api, key, ConsentAudio.NOTICE);
-            }
-        });
-    }
-
-    PickupForm(Activity activity, LinearLayout home, LinearLayout panel, LinearLayout advanced, Runnable changed, BiConsumer<String, Runnable> background,
-               OpeningAudio openingAudio) {
         this.activity = activity;
         this.changed = changed;
-        this.background = background;
-        this.openingAudio = openingAudio;
+
         routePicker = new Spinner(activity);
         home.addView(routePicker);
         managerPicker = new Spinner(activity);
@@ -114,7 +86,7 @@ final class PickupForm {
         panel.addView(editor);
         section("旅館與站牌");
         hotel = entry("旅館名稱", 100, InputType.TYPE_CLASS_TEXT);
-        phone = entry("日本電話", 32, InputType.TYPE_CLASS_PHONE);
+        phone = entry(BuildConfig.DEBUG ? "電話（台灣請填 +886）" : "日本電話", 32, InputType.TYPE_CLASS_PHONE);
         stop = entry("站牌（日文）", 160, InputType.TYPE_CLASS_TEXT);
         example = button(editor, "帶入 Hotel Mt. Fuji 範例", this::fillExample);
         section("訂房資料");
@@ -328,13 +300,15 @@ final class PickupForm {
 
     private String normalizedPhone() {
         String digits = value(phone).replaceAll("[ ()-]", "");
+        if (BuildConfig.DEBUG && digits.matches("09[0-9]{8}")) return digits;
         return digits.startsWith("0") ? "+81" + digits.substring(1) : digits;
     }
 
     private String errorFor(View field) {
         if (field == hotel && value(hotel).isBlank()) return "請填旅館名稱";
-        if (field == phone && !PickupCallFlow.japaneseNumber(normalizedPhone()))
-            return value(phone).isBlank() ? "請填日本電話" : "請核對日本電話格式";
+        if (field == phone && !PickupCallFlow.supportedNumber(normalizedPhone()))
+            return BuildConfig.DEBUG ? "請填日本電話或 +8869 開頭的台灣手機"
+                    : value(phone).isBlank() ? "請填日本電話" : "請核對日本電話格式";
         if (field == stop && value(stop).isBlank()) return "請填日文站牌";
         if (field == bookingName && value(bookingName).isBlank()) return "請填訂房姓名";
         if (field == bookingNumber && PickupConversation.bookingNumberLine(value(bookingNumber)).isEmpty())
@@ -451,27 +425,12 @@ final class PickupForm {
         status.setText("正在準備到站通知…");
         refresh();
         changed.run();
-        background.accept("arrival-opening", () -> {
-            Ready result;
-            try {
-                var trip = new JSONObject().put("hotel", stay.route().hotel())
-                        .put("japanese_location", stay.route().stop()).put("booking_name", stay.guest())
-                        .put("booking_number", stay.number()).put("party_size", stay.people()).put("luggage", stay.bags() + "個");
-                byte[] opening = openingAudio.opening(api, secret, trip, line);
-                byte[] notice = openingAudio.notice(api, secret);
-                result = new Live(stay, secret, opening, notice);
-            } catch (Exception failed) { result = null; }
-            Ready ready = result;
-            activity.runOnUiThread(() -> {
-                if (activity.isDestroyed()) return;
-                preparing = false;
-                refresh();
-                if (version == revision && enabled && ready != null && stay.route().equals(route())) {
-                    status.setText("到站通知已備妥。");
-                    send.accept(ready);
-                } else status.setText("未送出到站通知，請核對資料後重試。");
-                changed.run();
-            });
+        activity.runOnUiThread(() -> {
+            preparing = false;
+            if (activity.isDestroyed()) return;
+            refresh();
+            if (version == revision && enabled && stay == selected) send.accept(new Live(stay, secret));
+            changed.run();
         });
     }
 

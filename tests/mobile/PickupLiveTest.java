@@ -41,7 +41,30 @@ public final class PickupLiveTest {
     private static final String ONLY_TIME = "送迎車は10分後です";
     private static final String ONLY_PLACE = "西口です";
 
+    private static void reportDuringPlayback() {
+        var notes = new HotelReplyNotes();
+        notes.hotelVoice();
+        notes.caption("もしもし。");
+        notes.agentVoice();
+        notes.hotelVoice();
+        notes.caption("いいえ、");
+        notes.agentDrained();
+        notes.caption("二階です。");
+        var mixed = notes.snapshot();
+        check(mixed.localOnly() && mixed.text().equals("いいえ、二階です。")
+                && mixed.pendingReport().contains("待確認") && mixed.pendingReport().contains(mixed.text()),
+                "Overlapping correction must survive locally without extending text-model input");
+        var clear = new HotelReplyNotes();
+        clear.agentVoice();
+        clear.agentDrained();
+        clear.hotelVoice();
+        clear.caption("本人に代わってください。");
+        check(!clear.snapshot().localOnly() && clear.snapshot().text().equals("本人に代わってください。"),
+                "An unobstructed hotel reply must remain eligible for the existing assessment");
+    }
+
     public static void main(String[] args) throws Exception {
+        reportDuringPlayback();
         if (args.length == 1) {
             System.out.println("Loaded voice sources from " + ReplyWindow.class.getProtectionDomain().getCodeSource().getLocation());
             if (args[0].equals("original")) correctionBeforePlayback();
@@ -52,6 +75,7 @@ public final class PickupLiveTest {
             else throw new IllegalArgumentException(args[0]);
             return;
         }
+        interruptionRetainsFirstSyllable();
         correctionBeforePlayback();
         staleCaptionAndNoAgreement();
         confirmationSurvivesSpeechFailure();
@@ -68,6 +92,21 @@ public final class PickupLiveTest {
         noisyReplyTimesOutWithoutUploadingOnPlayback();
         oneCombinedSupplementThenStop();
         routesFixedPromptsByAsset();
+        try (var j = new Journey()) {
+            j.completeReadback = false;
+            j.live.open(); j.live.tick(); j.drain(); j.reply(FIRST); j.drain(); j.pressTwo();
+            check(j.live.finish().contains("無法核實") && j.prompts.isEmpty(), "Unproven readback authorized a pickup");
+        }
+        for (String words : new String[]{"ご本人からかけ直してください", "ご本人からかけ直してくださいとは言っていません"}) {
+            try (var j = new Journey()) {
+                j.initialReadback(); j.current().proven = false;
+                j.live.capture(SPEECH, SPEECH.length); j.current().caption(words); j.pressTwo();
+                try { j.step(3000); j.drain(); } catch (IOException pending) { }
+                String report = j.live.finish();
+                check(report.startsWith("待確認") && j.prompts.size() == 1
+                        && report.contains("旅館請訂房本人聯絡") == words.endsWith("ください"), "Unsealed handoff: " + report);
+            }
+        }
         factsKeepUnmentionedFields();
         phoneticFloorFollowsPlayedQuestion();
         sameSoundCannotRewriteAnUnrelatedField();
@@ -80,6 +119,26 @@ public final class PickupLiveTest {
         repeatUsesExistingFixedAudio();
         evidenceFreeFallbackOffersManualContact();
         System.out.println("Pickup repair acceptance passed.");
+    }
+
+    private static void interruptionRetainsFirstSyllable() throws Exception {
+        try (var j = new Journey()) {
+            j.live.open();
+            j.live.tick();
+            check(j.live.playback() != null, "Opening never began");
+            j.live.takeDownlink(SPEECH, SPEECH.length);
+            j.live.takeDownlink(QUIET, QUIET.length);
+            check(!j.live.takePlaybackInterruption(), "An isolated pulse stopped the opening");
+            j.live.takeDownlink(SPEECH, SPEECH.length);
+            j.live.takeDownlink(SPEECH, SPEECH.length);
+            check(j.live.takePlaybackInterruption() && !j.live.takePlaybackInterruption(),
+                    "Expected one hardware flush");
+            j.live.playbackDrained();
+            check(j.live.playback() == null && j.current().uploads == 2,
+                    "Interrupted opening continued or dropped the start of the reply");
+            j.live.takeDownlink(SPEECH, SPEECH.length);
+            check(j.current().uploads == 3, "Lost the remainder of the interruption");
+        }
     }
 
     private static void correctionBeforePlayback() throws Exception {
@@ -471,7 +530,7 @@ public final class PickupLiveTest {
     }
 
     private static void lateInputInvalidatesInitialAndSupplementalAnswers() throws Exception {
-        for (boolean supplemental : new boolean[]{false, true}) {
+        for (boolean supplemental : new boolean[]{false, true}) for (boolean captionOnly : new boolean[]{false, true}) {
             try (var journey = new Journey()) {
                 journey.live.open();
                 journey.live.tick();
@@ -483,7 +542,8 @@ public final class PickupLiveTest {
                 journey.releaseAssessment = new CountDownLatch(1);
                 journey.reply(FIRST);
                 check(journey.assessing.await(2, TimeUnit.SECONDS), "The offline classifier did not start");
-                journey.live.capture(SPEECH, SPEECH.length);
+                if (captionOnly) journey.current().caption("、訂正します");
+                else journey.live.capture(SPEECH, SPEECH.length);
                 journey.releaseAssessment.countDown();
                 journey.step(0);
                 check(journey.live.playback() == null && journey.saved.isEmpty() && journey.prompts.isEmpty(),
@@ -509,7 +569,7 @@ public final class PickupLiveTest {
                     .put("readbackHasFrontDeskCheckIn", readback.contains(FRONT_DESK))
                     .put("readbackArrivalDelayMinutes", readback.contains("10分後") ? 10 : 0)
                     .put("savedHasFrontDeskCheckIn", report.contains("請先到櫃台報到"))
-                    .put("savedHasKyoto2FAndHachijoExit", report.contains("京都站、2 樓、八條口"))
+                    .put("savedHasKyoto2FAndHachijoExit", report.contains("京都駅、2 樓、八条口"))
                     .put("savedArrivalDelayMinutes", report.contains("10 分鐘後抵達") ? 10 : 0)
                     .put("savedDirectsWaitingInsteadOfCheckIn", report.contains("等候接送車"))
                     .put("confirmedWrites", journey.saved.size());
@@ -576,7 +636,6 @@ public final class PickupLiveTest {
                         && store.save("second", report) == PickupResultStore.Save.UNCERTAIN
                         && disk.writes == 2,
                 "A memory-only update was acknowledged as durable or retried");
-        store.writeStatus(() -> { throw new AssertionError("An unrelated edit can flush an uncertain report"); });
         check(!store.begin("third") && store.save("third", report) == PickupResultStore.Save.UNCERTAIN,
                 "A run with an uncertain durable identity accepted a result");
         System.out.println("Report slot: one durable write, idempotent repeat, stale/fallback rejection and failed-commit handling");
@@ -654,7 +713,7 @@ public final class PickupLiveTest {
     }
 
     private static void evidenceFreeFallbackOffersManualContact() {
-        for (var reason : List.of(PendingReason.NO_CONSENT, PendingReason.NOTICE_INTERRUPTED,
+        for (var reason : List.of(PendingReason.NO_CONNECTION, PendingReason.AGENT_NOT_STARTED,
                 PendingReason.CONFIRMATION_INCOMPLETE, PendingReason.AUDIO_INTERRUPTED)) {
             String report = reason.report();
             check(hasCopyableJapanese(report) && report.contains("請本人聯絡旅館") && !report.contains("拒絕")
@@ -926,10 +985,14 @@ public final class PickupLiveTest {
                 change("site", "京都駅", null, null, "京都駅", "京都站"),
                 change("exit", "八条口", null, null, "八条口", "八條口"),
                 change("floor", "1階", null, 1, null, null)));
+        var conflicting = arrangement(details(Stage.ANSWER, null, "西口", "details",
+                change("exit", "西口", null, null, "西口", "東口")));
+        check(conflicting.place().japanese().equals("西口") && conflicting.place().chinese().equals("西口"),
+                "The display contradicted the readback");
         String next = "10分後です";
         Arrangement combined = arrangement(details(Stage.SUPPLEMENT, first, next, "details",
                 change("timing", next, "arrival_delay", 10, null, null)));
-        check(combined.place().floor() == 1 && combined.place().exitZh().equals("八條口")
+        check(combined.place().floor() == 1 && combined.place().exitJa().equals("八条口")
                         && combined.timing().equals(new ArrivalDelay(10)),
                 "Timing supplement rewrote already stated place");
         record Rejection(String name, Stage stage, String hotel, String reply, JSONObject[] edits) {}
@@ -982,7 +1045,7 @@ public final class PickupLiveTest {
         String clear = "1階は取り消しです";
         Arrangement cleared = arrangement(details(Stage.SUPPLEMENT, combined, clear, "details",
                 change("floor", clear, null, null, null, null).put("op", "clear")));
-        check(cleared.place().floor() == null && cleared.place().exitZh().equals("八條口"), "Clearing the floor changed the exit");
+        check(cleared.place().floor() == null && cleared.place().exitJa().equals("八条口"), "Clearing the floor changed the exit");
 
         String callback = "駅に着いたら電話してください";
         Arrangement changed = arrangement(details(Stage.SUPPLEMENT, combined, callback, "details",
@@ -1186,6 +1249,8 @@ public final class PickupLiveTest {
 
         @Override public boolean permitsAdditionalActionReadback() { return allowActionReadback; }
 
+        boolean completeReadback = true;
+        @Override public boolean providesCompleteReadback() { return completeReadback; }
         @Override public byte[] readback(String line) {
             synchronized (prompts) {
                 prompts.add(line);
