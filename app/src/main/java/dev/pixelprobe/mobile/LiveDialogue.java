@@ -3,38 +3,28 @@ package dev.pixelprobe.mobile;
 import dev.pixelprobe.ProbeSession;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.util.function.BiConsumer;
 import org.json.JSONObject;
-
-import static dev.pixelprobe.mobile.PickupConversation.PendingReason;
 
 /** One duplex socket for the lifetime of the connected SIM call. */
 final class LiveDialogue implements ProbeSession.LiveAudio, AutoCloseable {
-    private final OpenAiLive.LiveSocket socket;
+    private final LiveSocket socket;
     private final LivePlayback output = new LivePlayback();
     private final ByteArrayOutputStream beforeReady = new ByteArrayOutputStream();
-    private final OpenAiApi api;
-    private final String key;
     private final HotelReplyNotes notes = new HotelReplyNotes();
-    private final BiConsumer<String, String> observer;
-
+    private enum Phase { STARTING, TALKING, FAILED }
+    private Phase phase = Phase.STARTING;
     LiveDialogue(OpenAiApi api, String key, String notice) throws Exception {
-        this(api, key, notice, (type, delta) -> {});
-    }
-
-    LiveDialogue(OpenAiApi api, String key, String notice, BiConsumer<String, String> observer) throws Exception {
-        this.api = api;
-        this.key = key;
-        this.observer = observer;
-        JSONObject request = api.speechClip();
-        request.getJSONObject("session").put("instructions",
-                "日本のホテルのフロントへ宿泊者に代わって電話しています。まず挨拶を最後まで聞き、自然な日本語で話してください。"
-                + "挨拶の後、まず宿泊者の代理のAIであることと送迎の用件を一文で伝え、音声をOpenAIで処理することを簡潔に告げ、次の到着連絡の内容を正確に伝えてください。"
-                + "相手の話を聞き、自然な間で応対してください。"
-                + "挨拶、相づちや聞き返しを送迎の承諾にしない。迎えが可能か聞き、必要なら不明点を一度だけ尋ねます。"
-                + "待ち時間を言わなければ質問不要。具体的な手配は復唱し、お礼の後は黙る。本人との通話を希望されたらお礼を述べる。"
+        JSONObject request = api.sessionStart(
+                "宿泊者に代わってホテルへ電話するAIです。フロントの挨拶を聞いてから、代理のAIであることと送迎の用件、音声をOpenAIで処理することを簡潔に伝えてください。"
+                + "到着連絡の資料にあるホテル指定の乗り場、予約者名、予約番号、人数、荷物を伝え、お迎えをお願いします。"
+                + "乗り場を提案せず、待ち時間は先方が言わなければ尋ねません。相手が話し始めたら聞いてください。"
+                + "挨拶や相づちを承諾と扱わず、先方の手配や変更は復唱してください。"
+                + "用件が済んだら「ありがとうございます。内容に訂正がなければ、お電話をお切りいただけますか」と伝えて待ってください。"
+                + "沈黙や相づちに催促は不要です。訂正や質問があれば応じてください。"
                 + "\n到着連絡の資料：" + JSONObject.quote(notice));
-        socket = new OpenAiLive.LiveSocket(api.model(), key, request) {
+        socket = new LiveSocket(api.model(), key, request) {
+            @Override void onSessionStarted() throws IOException { sessionStarted(); }
+            @Override void onSessionFailure() { transportFailed(); }
             @Override void onEvent(String type, JSONObject event) throws Exception {
                 receive(type, event);
             }
@@ -46,68 +36,70 @@ final class LiveDialogue implements ProbeSession.LiveAudio, AutoCloseable {
         socket.connect();
     }
 
+    private synchronized void sessionStarted() throws IOException {
+        if (phase != Phase.STARTING) return;
+        output.tick(System.nanoTime(), true);
+        phase = Phase.TALKING;
+    }
+
+    private synchronized void transportFailed() {
+        phase = Phase.FAILED;
+    }
+
     private synchronized void receive(String type, JSONObject event) throws Exception {
-        if (type.equals("session.input_transcript.delta")) {
-            String delta = event.getString("delta");
-            observer.accept(type, delta);
-            notes.caption(delta);
-        } else if (type.equals("session.output_transcript.delta")) {
-            observer.accept(type, event.getString("delta"));
-        } else if (type.equals("session.output_audio.delta")) {
-            output.queue(OpenAiLive.audio(event));
-        }
+        if (type.equals("session.input_transcript.delta")) notes.caption(event.getString("delta"));
+        else if (phase == Phase.TALKING && type.equals("session.output_audio.delta"))
+            output.queue(LiveSocket.audio(event));
     }
 
-    @Override public synchronized boolean takeDownlink(byte[] pcm, int length) throws Exception {
-        if (OpenAiLive.speechEnergy(pcm, length)) notes.hotelVoice();
-        if (!socket.ready()) {
-            if (beforeReady.size() + length > 192000) throw new IOException("Greeting buffer full");
-            beforeReady.write(pcm, 0, length);
-            return true;
-        }
-        if (beforeReady.size() > 0) {
-            byte[] greeting = beforeReady.toByteArray();
-            beforeReady.reset();
-            for (int offset = 0; offset < greeting.length; offset += 6400) {
-                byte[] block = java.util.Arrays.copyOfRange(greeting, offset, Math.min(greeting.length, offset + 6400));
-                socket.append(block, block.length);
+    @Override public void capture(byte[] pcm, int length) throws Exception {
+        byte[] greeting;
+        synchronized (this) {
+            if (phase == Phase.FAILED) return;
+            if (phase == Phase.STARTING || !socket.ready()) {
+                if (beforeReady.size() + length > 192000) throw new IOException("Greeting buffer full");
+                beforeReady.write(pcm, 0, length);
+                return;
             }
+            greeting = beforeReady.size() == 0 ? null : beforeReady.toByteArray();
+            beforeReady.reset();
         }
-        socket.append(pcm, length);
-        return true;
+        try {
+            if (greeting != null) {
+                for (int offset = 0; offset < greeting.length; offset += 6400) {
+                    byte[] block = java.util.Arrays.copyOfRange(greeting, offset, Math.min(greeting.length, offset + 6400));
+                    socket.append(block, block.length);
+                }
+            }
+            if (length > 0) socket.append(pcm, length);
+        } catch (Exception failure) {
+            transportFailed();
+            throw failure;
+        }
     }
 
-    @Override public void capture(byte[] pcm, int length) throws Exception { takeDownlink(pcm, length); }
     @Override public synchronized byte[] playback() {
-        byte[] frame = output.next();
-        if (frame != null && OpenAiLive.speechEnergy(frame, frame.length)) notes.agentVoice();
-        return frame;
+        return output.next();
     }
 
-    @Override public synchronized void playbackDrained() {
-        output.playedOut();
-        if (output.drained()) notes.agentDrained();
-    }
-
-    @Override public synchronized void tick() throws IOException {
-        if (socket.failure() != null) throw new IOException(socket.failure());
-        output.tick(System.nanoTime(), socket.ready());
-    }
-
-    // Only the carrier, cancellation or the hardware watchdog ends the audio loop.
-    // Captions cannot prove that a complete readback reached the hotel.
-    String finish() throws Exception {
-        HotelReplyNotes.Snapshot captured;
-        synchronized (this) { captured = notes.snapshot(); }
-        if (captured.localOnly()) return captured.pendingReport();
-        if (!captured.text().isEmpty() && !captured.text().matches("[はいハイ\\s、。！？?!.,]+")) {
-            var reply = ReplyWindow.observedDialogue(captured.text());
-            var result = api.assess(key, reply);
-            if (result instanceof PickupConversation.Handoff handoff) return handoff.reason.report();
-            if (result instanceof PickupConversation.Details || result instanceof PickupConversation.Correction)
-                return PendingReason.READBACK_UNVERIFIED.report();
+    @Override public void tick() throws IOException {
+        synchronized (this) {
+            if (phase == Phase.FAILED || (phase == Phase.TALKING && socket.failure() != null)) throw new IOException("GPT-Live connection failed");
+            if (phase == Phase.STARTING) output.tick(System.nanoTime(), false);
+            if (phase != Phase.TALKING || beforeReady.size() == 0) return;
         }
-        return PendingReason.ARRANGEMENT_UNCONFIRMED.report();
+        try { capture(new byte[0], 0); }
+        catch (Exception failure) { throw new IOException("Greeting upload failed", failure); }
+    }
+
+
+    // Captions cannot prove that a complete readback reached the hotel.
+    synchronized String report(ProbeSession.LiveEnd end) {
+        return notes.pendingReport(switch (end) {
+            case AUDIO_FAILED -> PickupConversation.PendingReason.AUDIO_INTERRUPTED;
+            case CANCELLED -> PickupConversation.PendingReason.CALL_AUDIO_CANCELLED;
+            case CALL_MODE_LOST -> PickupConversation.PendingReason.CALL_MODE_LOST;
+        });
     }
 
     @Override public void close() throws IOException { socket.shutdown(); }

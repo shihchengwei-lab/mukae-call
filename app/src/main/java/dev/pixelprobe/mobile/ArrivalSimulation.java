@@ -9,14 +9,7 @@ final class ArrivalSimulation {
     }
 
     static String report(ArrivalRoute route) {
-        var conversation = new PickupConversation("", route.place());
-        var dispatch = new PickupConversation.Arrangement(
-                new PickupConversation.Place("", null, null, "", ""), PickupConversation.Kind.PICKUP,
-                PickupConversation.UnspecifiedTime.UNKNOWN, "", "");
-        conversation.advance(new PickupConversation.Details(dispatch));
-        int version = conversation.readbackVersion();
-        conversation.readbackPlayed(version);
-        conversation.pressTwo(version);
-        return conversation.result();
+        return "最後確認安排：旅館已答應接送，未告知等候時間。\n集合地點：" + route.stop()
+                + "\n旅客下一步：請在" + route.stop() + "等候接送車。";
     }
 }

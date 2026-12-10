@@ -2,8 +2,14 @@
 
 在專案根目錄執行 `python -B -m unittest discover -s tests -v`。需要 Python 3.10 以上、JDK 17、Android SDK 36，以及 Gradle 快取中的 org.json、Java-WebSocket 1.6.0 和 SLF4J API 2.0.13。org.json 是電腦執行 Java 測試時使用的套件，本次使用 20251224。請檢查結尾是否有跳過的測試。
 
-測試使用合成音訊、假通話與本機 Java 程式，涵蓋收音、播放、逾時釋放、接送問答、SIM 交接和回報保存。若有本機的原始 PCM 重播資料，可用 `PIXEL_REPLY_PCM_FIXTURES` 指向內含 `yes.pcm` 和 `tail.pcm` 的目錄，重播日文「はい」及延遲更正。未設定時，這組選用案例會略過。
-
-以固定亂數重播 512 組通話事件順序，並測樓層、航廈、時刻與等候時間的完整及截斷引文。
+測試使用合成音訊、假通話與本機 Java 程式，涵蓋收音、播放、逾時釋放、接送問答、SIM 交接和回報保存。
 
 執行 `gradle --offline :app:assembleDebug :app:assembleDebugAndroidTest` 可建置手機 APK 與裝置驗收 APK。Pixel 實際通話的驗證範圍見[驗證紀錄](VALIDATION.md)。
+
+### 正式通話的插話重播
+
+SIM 通話使用 `LiveDialogue`，共用傳輸在 `LiveSocket`。`LateCaptionTest` 重播道謝音訊後的更正，`CarrierHandoffTest` 核對音訊結束與電話斷線的先後。
+
+選用的 `DialogueTimingReplay` 使用先前保存的合成櫃檯 PCM、實際播放樣本與收包時間紀錄。在 PowerShell 將 `$env:MUKAE_INTERRUPT_REPLAY` 設為錄音檔共用路徑前綴（例如專案下的 `.local-state/native-turns/native-exact`），再執行上方離線測試。前綴後應有 `-in.pcm`、`-out.pcm` 和 `.txt`。測試逐框核對正式 WebSocket 送出佇列中的音訊，依原紀錄的有聲位置重建模型封包，無聲框補零，再以模擬播放端每 20 ms 消耗一框。
+
+「少々お待ちください」這份錄音在虛擬時鐘的 3,480 ms 開始有聲並進入送出佇列，最後一包有聲模型音訊於 5,583 ms 注入，模擬播放於 5,700 ms 播完最後一個有聲框，有聲重疊 1,140 ms。這個切點可重現 App 的排隊行為；同一時格不表示手機傳輸耗時為零。Pixel 收音、網路與對端實際聽感須另行量測。

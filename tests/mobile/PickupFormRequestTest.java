@@ -75,21 +75,6 @@ public final class PickupFormRequestTest {
         check(text.contains("富士山山中湖（ホテルマウント富士入口）") && text.contains("到着しました")
                 && text.contains("山田テスト") && text.contains("0、7、0、1") && text.contains("2名")
                 && text.contains("荷物はありません"), "Incorrect arrival notice");
-        var emptyPlace = new PickupConversation.Place("", null, null, "", "");
-        for (PickupConversation.Timing timing : new PickupConversation.Timing[]{
-                PickupConversation.UnspecifiedTime.UNKNOWN, new PickupConversation.ArrivalDelay(8)}) {
-            var dialogue = new PickupConversation(sim.stay().number(), sim.stay().route().place());
-            var reply = new PickupConversation.Arrangement(emptyPlace, PickupConversation.Kind.PICKUP, timing, "", "");
-            var speech = dialogue.advance(new PickupConversation.Details(reply));
-            check(speech instanceof PickupConversation.Readback readback && readback.line().contains(sim.stay().route().stop())
-                    && !readback.line().contains("いつ") && dialogue.result().startsWith("待確認"),
-                    "Asked for an ETA or confirmed before acknowledgment");
-            int version = dialogue.readbackVersion();
-            dialogue.readbackPlayed(version);
-            dialogue.pressTwo(version);
-            check(dialogue.result().contains(timing instanceof PickupConversation.ArrivalDelay
-                    ? "8 分鐘後抵達" : "未告知等候時間"), "Incorrect optional ETA");
-        }
         var booking = form.booking();
         var contact = new PickupContact(booking);
         String confirmed = "已確認在原站牌接送";

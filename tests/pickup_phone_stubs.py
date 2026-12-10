@@ -4,13 +4,20 @@ from pathlib import Path
 
 def phone_stubs(directory):
     sources = {
+        "android.util.Base64": """
+            public static final int DEFAULT=0, NO_WRAP=2;
+            public static byte[] decode(String data,int flags){return java.util.Base64.getDecoder().decode(data);}
+            public static String encodeToString(byte[] data,int flags){return java.util.Base64.getEncoder().encodeToString(data);}
+        """,
         "android.app.role.RoleManager": 'public static final String ROLE_DIALER="dialer"; public boolean isRoleHeld(String role){return true;}',
         "android.content.ComponentName": "public ComponentName(String pkg,String name){}",
         "android.os.Looper": "public static Looper getMainLooper(){return new Looper();}",
         "android.os.Handler": """
             public Handler(Looper l){}
             public static final java.util.Map<Long,java.util.List<Runnable>> timers=new java.util.HashMap<>();
-            public void post(Runnable r){r.run();}
+            public void removeCallbacks(Runnable r){timers.values().forEach(jobs->jobs.remove(r));}
+            public static java.util.Queue<Runnable> posted;
+            public void post(Runnable r){if(posted==null)r.run();else posted.add(r);}
             public void postDelayed(Runnable r,long delay){timers.computeIfAbsent(delay,k->new java.util.ArrayList<>()).add(r);}
             public static void fire(long delay){var jobs=timers.remove(delay);if(jobs!=null) jobs.forEach(Runnable::run);}
         """,
@@ -68,11 +75,11 @@ def phone_stubs(directory):
         """,
         "dev.pixelprobe.mobile.ProbeUserService": 'static final String SHIZUKU_PERMISSION="fake";',
         "dev.pixelprobe.mobile.IProbe": """
-            public static final IProbe audio=new IProbe(); public int starts; public Runnable onStart=()->{}, onPoll=()->{};
+            public static final IProbe audio=new IProbe(); public ILiveResult result; public int starts; public int progress; public Runnable onStart=()->{}, onPoll=()->{};
             static class Stub {static IProbe asInterface(android.os.IBinder b){return audio;}}
             boolean startLive(String key,String arrivalNotice,android.os.IBinder owner,ILiveResult result)
-                throws android.os.RemoteException {starts++;onStart.run();return true;}
-            int liveProgress() throws android.os.RemoteException {onPoll.run();return 0;}
+                throws android.os.RemoteException {this.result=result;starts++;onStart.run();return true;}
+            int liveProgress() throws android.os.RemoteException {onPoll.run();return progress;}
             void stop() throws android.os.RemoteException {}
         """,
         "dev.pixelprobe.mobile.ILiveResult": 'public abstract void deliver(String text) throws android.os.RemoteException; public abstract static class Stub extends ILiveResult {}',

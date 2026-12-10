@@ -159,6 +159,16 @@ public final class LifecycleTest {
         DeadlineWatchdog deadline = new DeadlineWatchdog(20, expired::countDown);
         check(expired.await(2, TimeUnit.SECONDS)); deadline.close();
         check(deadline.state() == DeadlineWatchdog.State.EXPIRED && !deadline.complete());
+        // Progress extends the same deadline; when the next operation stalls it must still expire.
+        CountDownLatch stalled = new CountDownLatch(1);
+        try (DeadlineWatchdog active = new DeadlineWatchdog(250, stalled::countDown)) {
+            for (int i = 0; i < 10; i++) {
+                Thread.sleep(40);
+                active.progress();
+            }
+            check(active.state() == DeadlineWatchdog.State.ACTIVE);
+            check(stalled.await(2, TimeUnit.SECONDS) && !active.complete());
+        }
         CountDownLatch unexpected = new CountDownLatch(1);
         DeadlineWatchdog completed = new DeadlineWatchdog(100, unexpected::countDown);
         check(completed.complete() && completed.complete());

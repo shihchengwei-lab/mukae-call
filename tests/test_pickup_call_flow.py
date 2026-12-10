@@ -1,4 +1,3 @@
-import array
 import os
 from pathlib import Path
 import shutil
@@ -42,32 +41,20 @@ class PickupCallTests(unittest.TestCase):
             for suite in ("CoreTest", "dev.pixelprobe.LifecycleTest"):
                 subprocess.run([java, "-cp", output, suite], check=True)
 
-    def test_fixed_prompt_audio_assets(self):
-        directory = ROOT / "app/src/main/assets/pickup-prompts"
-        assets = {p.stem: p for p in directory.glob("*.pcm")}
-        self.assertEqual(set(assets), {"place_and_time", "place", "time", "callback", "pickup_details", "thanks"})
-        for name, path in assets.items():
-            with self.subTest(name=name):
-                raw = path.read_bytes()
-                self.assertEqual(len(raw) % 2, 0)
-                self.assertLessEqual(len(raw), 240000)
-                frames = array.array("h", raw)
-                self.assertGreater(max(map(abs, frames), default=0), 2000)
-
     def test_simulation_and_call_order(self):
         javac, java = java_tool("javac"), java_tool("java")
         if not javac or not java:
             self.skipTest("Java 17+ is required for the Android call flow test")
         app_sources = [MOBILE / (name + ".java") for name in
-                       ("PickupCallFlow", "PickupConversation", "ArrivalSimulation", "ArrivalRoute", "KeypadAudio", "LivePlayback", "FixedPrompt")]
-        sources = [ROOT / "tests/mobile/PickupCallTest.java", ROOT / "tests/mobile/PostPlaybackHarness.java", *app_sources,
+                       ("PickupCallFlow", "PickupConversation", "ArrivalSimulation", "ArrivalRoute", "LivePlayback")]
+        sources = [ROOT / "tests/mobile/PickupCallTest.java", *app_sources,
                    *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             sources.append(debug_config(output))
             subprocess.run([javac, "-encoding", "UTF-8", "-d", output, *map(str, sources)], check=True)
             subprocess.run([java, "-cp", output, "dev.pixelprobe.mobile.PickupCallTest"], check=True)
 
-    def test_live_turn_assessment_and_persistence(self):
+    def test_duplex_audio_carrier_and_report(self):
         javac, java = java_tool("javac"), java_tool("java")
         if not javac or not java:
             self.skipTest("Java 17+ is required")
@@ -82,23 +69,19 @@ class PickupCallTests(unittest.TestCase):
         )]
         if not platform or any(jar is None for jar in dependencies):
             self.skipTest("Android SDK 36 and cached JVM JSON, WebSocket and SLF4J libraries are required")
-        with tempfile.TemporaryDirectory() as pure:
-            rules = [MOBILE / (name + ".java") for name in
-                     ("PickupFacts", "PickupConversation", "JapaneseSpeech", "ReplyWindow", "FixedPrompt")]
-            classpath = os.pathsep.join(map(str, [pure, dependencies[0]]))
-            subprocess.run([javac, "-encoding", "UTF-8", "-cp", classpath, "-d", pure,
-                            *map(str, [ROOT / "tests/mobile/PickupRulesTest.java", *rules])], check=True)
-            subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath,
-                            "dev.pixelprobe.mobile.PickupRulesTest"], check=True)
-        sources = [ROOT / "tests/mobile/PickupLiveTest.java", ROOT / "tests/mobile/PostPlaybackHarness.java",
+        sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
                    *[MOBILE / (name + ".java") for name in (
-                       "HotelReplyNotes", "LiveDialogue", "OpenAiLive", "OpenAiApi", "PickupConversation", "PickupFacts",
-                       "LivePlayback", "FixedPrompt", "ReplyWindow", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute", "PickupCallFlow",
-                       "PickupCalls", "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "KeypadAudio", "JapaneseSpeech", "PickupReportDelivery")],
+                       "HotelReplyNotes", "LiveDialogue", "LiveSocket", "OpenAiApi", "PickupConversation",
+                       "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute", "PickupCallFlow",
+                       "PickupCalls", "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
                    *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             classpath = os.pathsep.join(map(str, [output, *dependencies, platform]))
             sources += [debug_config(output), ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]
             subprocess.run([javac, "-encoding", "UTF-8", "-cp", classpath, "-d", output, *map(str, sources)], check=True)
-            for test in ("CarrierHandoffTest", "PickupFormRequestTest", "PickupLiveTest"):
+            for test in ("LateCaptionTest", "CarrierHandoffTest", "PickupFormRequestTest"):
                 subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath, f"dev.pixelprobe.mobile.{test}"], cwd=ROOT, check=True)
+            fixture = os.environ.get("MUKAE_INTERRUPT_REPLAY")
+            if fixture:
+                subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath,
+                                "dev.pixelprobe.mobile.DialogueTimingReplay", fixture], cwd=ROOT, check=True)

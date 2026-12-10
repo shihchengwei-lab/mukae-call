@@ -16,17 +16,9 @@ public final class ProbeSession {
 
     public interface LiveAudio {
         void open() throws Exception;
-        // Only PCM wholly after the current playback boundary reaches this method.
         void capture(byte[] pcm, int length) throws Exception;
-        default void uncertainCapture(byte[] pcm, int length) { discardedCapture(pcm, length); }
-        default void discardedCapture(byte[] pcm, int length) {}
         byte[] playback() throws Exception;
-        // A duplex opening consumes the remote downlink even while the uplink is playing.
-        default boolean takeDownlink(byte[] pcm, int length) throws Exception { return false; }
-        default boolean takePlaybackInterruption() { return false; }
         default void tick() throws Exception {}
-        default void playbackDrained() {}
-        default boolean complete() { return false; }
     }
 
     private final LiveAudio live;
@@ -46,19 +38,23 @@ public final class ProbeSession {
         return new ProbeSession(serviceContext, cancelled, events, null).execute(options);
     }
 
-    public static int executeLive(Object serviceContext, java.util.function.BooleanSupplier cancelled,
+    public enum LiveEnd { CANCELLED, CALL_MODE_LOST, AUDIO_FAILED }
+
+    private LiveEnd liveEnd = LiveEnd.AUDIO_FAILED;
+
+    public static LiveEnd executeLive(Object serviceContext, java.util.function.BooleanSupplier cancelled,
             Events events, LiveAudio live) {
         ProbeOptions options = ProbeOptions.DUPLEX;
-        return new ProbeSession(serviceContext, cancelled, events, java.util.Objects.requireNonNull(live))
-                .execute(options);
+        var session = new ProbeSession(serviceContext, cancelled, events, java.util.Objects.requireNonNull(live));
+        return session.execute(options) == 0 ? session.liveEnd : LiveEnd.AUDIO_FAILED;
     }
 
     private int execute(ProbeOptions options) {
-        DeadlineWatchdog watchdog = DeadlineWatchdog.forProcess(live == null ? 17_000 : 142_000);
+        DeadlineWatchdog watchdog = DeadlineWatchdog.forProcess(17_000);
         Thread hook = new Thread(audio::close, "probe-cleanup");
         Runtime.getRuntime().addShutdownHook(hook);
         int exit = 0;
-        try { audio.run(() -> run(options)); }
+        try { audio.run(() -> run(options, watchdog)); }
         catch (Throwable failure) {
             Throwable cause = failure;
             while (cause instanceof InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
@@ -77,7 +73,7 @@ public final class ProbeSession {
         void emit(String name, String detail, long elapsedMs);
     }
 
-    private void run(ProbeOptions options) throws Exception {
+    private void run(ProbeOptions options, DeadlineWatchdog watchdog) throws Exception {
         Class<?> process = cls("android.os.Process");
         int uid = (Integer) process.getMethod("myUid").invoke(null);
         if (uid != 2000) throw new IllegalStateException("Expected ADB/Shizuku shell UID 2000, got " + uid + "; do not use root");
@@ -138,11 +134,11 @@ public final class ProbeSession {
             throw new IllegalStateException("Audio context attribution does not match shell; no audio opened");
         if (permission != 0) throw new SecurityException("No CALL_AUDIO_INTERCEPTION; no escalation attempted");
         if (!Boolean.TRUE.equals(capable)) throw new IllegalStateException("Interception capability not confirmed; fail closed");
-        if (cancelled.getAsBoolean()) { event("cancelled", "before audio opened"); return; }
+        if (cancelled.getAsBoolean()) { event("cancelled", "before audio opened"); liveEnd = LiveEnd.CANCELLED; return; }
         ensureCall(am);
         if (live != null) {
             live.open();
-            if (cancelled.getAsBoolean()) { event("cancelled", "before audio opened"); return; }
+            if (cancelled.getAsBoolean()) { event("cancelled", "before audio opened"); liveEnd = LiveEnd.CANCELLED; return; }
             ensureCall(am);
         }
         // Construct attributed builders explicitly; do not use process-default attribution.
@@ -156,7 +152,8 @@ public final class ProbeSession {
         if (track != null) cls("android.media.AudioTrack").getMethod("play").invoke(track);
         event("test_started", options.name().toLowerCase(java.util.Locale.ROOT) + "; 8kHz PCM16; no audio files; no microphone/volume changes");
         if (live != null) {
-            streamCall(am, record, track);
+            watchdog.progress();
+            liveEnd = streamCall(am, record, track, watchdog);
             return;
         }
         long deadline = System.nanoTime() + 5_000_000_000L;
@@ -190,35 +187,26 @@ public final class ProbeSession {
         event("result", "mechanical_run_finished; HUMAN_REMOTE_VERIFICATION_REQUIRED; not audio-route success");
     }
 
-    private void streamCall(Object manager, Object record, Object track) throws Exception {
+    private LiveEnd streamCall(Object manager, Object record, Object track, DeadlineWatchdog watchdog) throws Exception {
         Method read = cls("android.media.AudioRecord")
                 .getMethod("read", byte[].class, int.class, int.class, int.class);
         Method write = cls("android.media.AudioTrack")
                 .getMethod("write", byte[].class, int.class, int.class, int.class);
         Method playbackHead = cls("android.media.AudioTrack").getMethod("getPlaybackHeadPosition");
-        Class<?> timestampClass = cls("android.media.AudioTimestamp");
-        Object timestamp = timestampClass.getConstructor().newInstance();
-        Method captureTimestamp = cls("android.media.AudioRecord").getMethod("getTimestamp", timestampClass, int.class);
-        Field framePosition = timestampClass.getField("framePosition");
-        Field nanoTime = timestampClass.getField("nanoTime");
-        int monotonic = timestampClass.getField("TIMEBASE_MONOTONIC").getInt(null);
         Method readRoute = cls("android.media.AudioRecord").getMethod("getRoutedDevice");
         Method writeRoute = cls("android.media.AudioTrack").getMethod("getRoutedDevice");
         Method routeId = cls("android.media.AudioDeviceInfo").getMethod("getId");
         Integer captureRoute = null;
         Integer playbackRoute = null;
-        PostPlaybackCapture boundary = new PostPlaybackCapture();
-        long writtenBytes = 0;
         long lastPlaybackHead = 0;
-        long deadline = System.nanoTime() + 120_000_000_000L;
         byte[] input = new byte[320];
         byte[] output = null;
         int offset = 0;
-        while (!cancelled.getAsBoolean() && System.nanoTime() < deadline) {
+        while (!cancelled.getAsBoolean()) {
             int mode = (Integer) manager.getClass().getMethod("getMode").invoke(manager);
             if (mode != 2 && mode != 5) {
                 event("call_mode_lost", "mode=" + mode);
-                return;
+                return LiveEnd.CALL_MODE_LOST;
             }
             Integer readId = audioRoute(readRoute, record, routeId);
             Integer writeId = audioRoute(writeRoute, track, routeId);
@@ -231,60 +219,38 @@ public final class ProbeSession {
             int readCount = (Integer) read.invoke(record, input, 0, input.length, 1);
             if (readCount < 0 || readCount > input.length || readCount % 2 != 0)
                 throw new IllegalStateException("Invalid call audio frame");
-            if ((Integer) captureTimestamp.invoke(record, timestamp, monotonic) == 0) {
-                boundary.timestamp(framePosition.getLong(timestamp), nanoTime.getLong(timestamp), System.nanoTime());
-            }
             if (readCount > 0) {
                 try {
-                    boundary.deliver(live, input, readCount, live.takeDownlink(input, readCount));
+                    live.capture(input, readCount);
                 } finally {
                     Arrays.fill(input, (byte) 0);
                 }
             }
-            if (live.takePlaybackInterruption()) {
-                Class<?> trackClass = cls("android.media.AudioTrack");
-                trackClass.getMethod("pause").invoke(track);
-                trackClass.getMethod("flush").invoke(track);
-                output = null;
-                offset = 0;
-                writtenBytes = 0;
-                lastPlaybackHead = 0;
-                trackClass.getMethod("play").invoke(track);
-                boundary.drained(System.nanoTime());
-                live.playbackDrained();
-            }
             live.tick();
             // AudioTrack decides when its buffer has room. Drain queued frames until it is full.
-            boolean noQueuedFrame = false;
             for (int frame = 0; frame < 4; frame++) {
                 if (output == null) {
                     output = live.playback();
                     offset = 0;
-                    if (output != null) boundary.playing();
                 }
                 if (output == null) {
-                    noQueuedFrame = true;
                     break;
                 }
                 int sent = (Integer) write.invoke(track, output, offset, output.length - offset, 1);
                 if (sent < 0 || sent > output.length - offset || sent % 2 != 0)
                     throw new IllegalStateException("Invalid call playback write");
                 offset += sent;
-                writtenBytes += sent;
                 if (offset < output.length) break;
                 output = null;
             }
             long played = Integer.toUnsignedLong((Integer) playbackHead.invoke(track));
             if (played < lastPlaybackHead) throw new IllegalStateException("Call playback position reset");
             lastPlaybackHead = played;
-            if (noQueuedFrame && writtenBytes > 0 && played >= writtenBytes / 2) {
-                boundary.drained(System.nanoTime());
-                live.playbackDrained();
-                if (live.complete()) return;
-            }
+            watchdog.progress();
             Thread.sleep(19);
         }
-        event("cancelled", cancelled.getAsBoolean() ? "audio stopped" : "live test duration reached");
+        event("cancelled", "audio stopped");
+        return LiveEnd.CANCELLED;
     }
 
     private static Integer audioRoute(Method getDevice, Object stream, Method getId) throws Exception {

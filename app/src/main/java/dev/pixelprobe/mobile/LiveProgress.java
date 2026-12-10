@@ -6,6 +6,7 @@ final class LiveProgress {
     static final int AGENT = 2;
     static final int AUDIO_RELEASED = 3;
     static final int FINISHED = 4;
+    static final int AUDIO_FAILED = 5;
 
     private LiveProgress() {}
 }

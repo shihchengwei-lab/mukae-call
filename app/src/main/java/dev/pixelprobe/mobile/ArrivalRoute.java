@@ -6,6 +6,5 @@ record ArrivalRoute(String id, String hotel, String phone, String stop) {
                 || stop.length() > 160 || !PickupCallFlow.supportedNumber(phone))
             throw new IllegalArgumentException("Invalid arrival route");
     }
-    PickupConversation.Place place() { return new PickupConversation.Place(stop, null, null, "", ""); }
     @Override public String toString() { return hotel + " · " + stop; }
 }

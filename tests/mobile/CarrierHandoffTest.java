@@ -100,6 +100,23 @@ public final class CarrierHandoffTest {
         calls.telecomEvent(call, false, false);
         Handler.fire(45000);
         check(telecom.dials == priorDials + 1 && IProbe.audio.starts == 1 && call.hangups == priorHangups, "Normal handoff failed");
+        // Advance the fake service by 150 seconds of healthy silence on the same Call.
+        for (int elapsed = 300; elapsed <= 150000; elapsed += 300) {
+            Handler.fire(300);
+            if (elapsed == 120000) Handler.fire(120000);
+        }
+        check(call.hangups == priorHangups && calls.owns(call) && IProbe.audio.starts == 1,
+                "A healthy hotel hold lost its original call before the 150-second reply");
+        IProbe.audio.progress = LiveProgress.AUDIO_RELEASED;
+        Handler.fire(300);
+        IProbe.audio.progress = LiveProgress.FINISHED;
+        Handler.fire(300);
+        calls.telecomEvent(call, false, false);
+        check(call.hangups == priorHangups && calls.busy() && calls.owns(call),
+                "Audio completion disconnected or released an active carrier call");
+        calls.telecomEvent(call, true, false);
+        check(!calls.busy() && telecom.dials == priorDials + 1, "Remote hangup did not settle the original call");
+        IProbe.audio.progress = LiveProgress.AGENT;
         for (boolean blockPoll : new boolean[]{false, true}) {
             Handler.timers.clear();
             var writes = new java.util.ArrayDeque<Runnable>();
@@ -131,7 +148,7 @@ public final class CarrierHandoffTest {
             worker.start();
             try {
                 check(entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "No blocked Binder transaction");
-                Handler.fire(120000);
+                Handler.fire(10000);
                 check(call.hangups == hangups + 1 && writes.size() == 1,
                         "Hangup waited for Binder or the pending report write");
                 Handler.fire(8000);

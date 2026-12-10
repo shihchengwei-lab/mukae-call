@@ -57,7 +57,7 @@ final class PickupCalls {
     private final IBinder owner = new Binder();
     private final Shizuku.UserServiceArgs serviceArgs = new Shizuku.UserServiceArgs(
             new ComponentName("dev.pixelprobe.mobile", ProbeUserService.class.getName()))
-            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(15);
+            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(17);
     private Attempt current;
 
     private PickupContact contact;
@@ -290,56 +290,68 @@ final class PickupCalls {
                 return;
             }
             IProbe peer = service;
-            handler.postDelayed(() -> {
-                if (current == this && !agentFinished) agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
-            }, 120_000);
-            submitAudio(() -> {
-                if (stopping || agentFinished) {
-                    handler.post(() -> { if (current == this) agentEnded(PendingReason.AGENT_NOT_STARTED.report()); });
-                    return;
-                }
-                boolean started;
-                try {
-                    started = peer.startLive(live.key, live.stay().opening(), owner, new ResultDelivery());
-                } catch (RemoteException | RuntimeException failure) { started = false; }
-                boolean accepted = started;
-                handler.post(() -> {
-                    if (current != this || agentFinished) return;
-                    if (!accepted) agentEnded(PendingReason.AGENT_NOT_STARTED.report());
-                    else handler.postDelayed(this::pollAgent, 300);
-                });
-            });
+            audioRequest(() -> !stopping && !agentFinished
+                    && peer.startLive(live.key, live.stay().opening(), owner, new ResultDelivery()) ? 1 : 0,
+                    started -> {
+                        if (started == 0) agentEnded(PendingReason.AGENT_NOT_STARTED.report());
+                        else handler.postDelayed(this::pollAgent, 300);
+                    });
         }
 
-        private void submitAudio(Runnable work) {
-            try { audioRequests.execute(work); }
-            catch (java.util.concurrent.RejectedExecutionException occupied) {
-                agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
+        @FunctionalInterface
+        private interface AudioRequest { int execute() throws RemoteException; }
+
+        private void audioRequest(AudioRequest request, java.util.function.IntConsumer receive) {
+            var pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+            Runnable timeout = () -> {
+                if (pending.compareAndSet(true, false) && current == this && !agentFinished)
+                    agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
+            };
+            handler.postDelayed(timeout, 10_000);
+            try {
+                audioRequests.execute(() -> {
+                    if (!pending.get()) return;
+                    int result;
+                    try { result = request.execute(); }
+                    catch (RemoteException | RuntimeException failure) { result = -1; }
+                    if (!pending.compareAndSet(true, false)) return;
+                    handler.removeCallbacks(timeout);
+                    int reply = result;
+                    handler.post(() -> {
+                        if (current != this || agentFinished) return;
+                        if (reply < 0) agentEnded(PendingReason.AUDIO_INTERRUPTED.report());
+                        else receive.accept(reply);
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException occupied) {
+                handler.removeCallbacks(timeout);
+                timeout.run();
             }
         }
 
         private void pollAgent() {
             if (current != this || agentFinished) return;
             IProbe peer = service;
-            submitAudio(() -> {
-                try {
-                    int latest = peer.liveProgress();
-                    handler.post(() -> progressReceived(latest));
-                } catch (RemoteException | RuntimeException failure) {
-                    handler.post(() -> onServiceDisconnected(null));
-                }
-            });
+            audioRequest(peer::liveProgress, this::progressReceived);
         }
 
         private void progressReceived(int latest) {
             if (current != this || agentFinished) return;
             if (latest == LiveProgress.FINISHED) {
-                agentEnded(PendingReason.NO_REPORT.report());
+                agentEnded(PendingReason.NO_REPORT.report(), false);
                 return;
             }
             if (latest != progress) {
                 progress = latest;
-                if (latest == LiveProgress.AUDIO_RELEASED) requestHangup();
+                if (latest == LiveProgress.AUDIO_RELEASED || latest == LiveProgress.AUDIO_FAILED) {
+                    // Audio is no longer available. Bound final delivery, not the conversation.
+                    if (latest == LiveProgress.AUDIO_FAILED) requestHangup();
+                    handler.postDelayed(() -> {
+                        if (current == this && !agentFinished && progress == latest)
+                            agentEnded(latest == LiveProgress.AUDIO_FAILED
+                                    ? PendingReason.AUDIO_INTERRUPTED.report() : PendingReason.NO_REPORT.report(), latest == LiveProgress.AUDIO_FAILED);
+                    }, 10_000);
+                }
                 else if (latest == LiveProgress.AGENT && contact.end() == PickupContact.End.OPEN)
                     status("正在聆聽櫃檯並聯絡接送。");
             }
@@ -356,8 +368,10 @@ final class PickupCalls {
                 if (call.getDetails().getState() != Call.STATE_DISCONNECTING) call.disconnect();
             } catch (RuntimeException failure) {
                 if (contact.missingDisconnect()) notifyObservers();
+                if (!agentFinished) stopAgent(id);
+                return;
             }
-            if (!agentFinished && progress < LiveProgress.AUDIO_RELEASED
+            if (!agentFinished && (progress == LiveProgress.IDLE || progress == LiveProgress.AGENT)
                     && flow.state() == PickupCallFlow.State.CONNECTED) stopAgent(id);
         }
 
@@ -367,11 +381,13 @@ final class PickupCalls {
             finishWhenSettled();
         }
 
-        private void agentEnded(String pending) {
+        private void agentEnded(String pending) { agentEnded(pending, true); }
+
+        private void agentEnded(String pending, boolean terminateCall) {
             if (agentFinished) return;
             agentFinished = true;
             stopping = true;
-            if (contact.end() != PickupContact.End.DISCONNECTED && flow.state() != PickupCallFlow.State.READY
+            if (terminateCall && contact.end() != PickupContact.End.DISCONNECTED && flow.state() != PickupCallFlow.State.READY
                     && flow.state() != PickupCallFlow.State.UNOBSERVED) {
                 if (call != null) requestHangup();
                 else {

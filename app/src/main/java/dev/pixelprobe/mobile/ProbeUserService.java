@@ -46,8 +46,9 @@ public final class ProbeUserService extends IProbe.Stub {
         if (result == null || !PickupForm.validKey(apiKey) || arrivalNotice == null
                 || arrivalNotice.isBlank() || arrivalNotice.length() > 1800) return false;
         return begin(owner, () -> {
-            try { return runLive(apiKey, arrivalNotice, result); }
-            finally { liveProgress = LiveProgress.FINISHED; }
+            int exit = runLive(apiKey, arrivalNotice, result);
+            liveProgress = exit == 0 ? LiveProgress.FINISHED : LiveProgress.AUDIO_FAILED;
+            return exit;
         });
     }
 
@@ -72,15 +73,13 @@ public final class ProbeUserService extends IProbe.Stub {
             try { delivery.deliver(text); }
             catch (RemoteException failure) { throw new IOException("Could not save the pickup report", failure); }
         });
-        String result = PendingReason.NO_REPORT.report();
+        String result = PendingReason.AUDIO_INTERRUPTED.report();
         int exit;
         try (LiveDialogue voice = new LiveDialogue(new OpenAiApi(context), apiKey, arrivalNotice)) {
-            try {
-                exit = ProbeSession.executeLive(context, () -> cancelled, this::recordEvent, voice);
-            } finally {
-                liveProgress = LiveProgress.AUDIO_RELEASED;
-            }
-            result = exit == 0 ? voice.finish() : PendingReason.AUDIO_INTERRUPTED.report();
+            var end = ProbeSession.executeLive(context, () -> cancelled, this::recordEvent, voice);
+            exit = end == ProbeSession.LiveEnd.CANCELLED || end == ProbeSession.LiveEnd.CALL_MODE_LOST ? 0 : 1;
+            liveProgress = exit == 0 ? LiveProgress.AUDIO_RELEASED : LiveProgress.AUDIO_FAILED;
+            result = voice.report(end);
         } catch (Exception failure) {
             exit = 1;
         }
