@@ -191,7 +191,7 @@ final class PickupCalls {
         } else if (attempt.contact.end() == PickupContact.End.AWAITING_CONTROL || state == Call.STATE_DISCONNECTING) {
             attempt.requestHangup();
         } else if (competing || (state == Call.STATE_HOLDING
-                   && attempt.flow.state() == PickupCallFlow.State.CONNECTED)) {
+                   && attempt.flow.state() instanceof PickupCallFlow.State.Connected)) {
             attempt.requestHangup();
         } else if (state == Call.STATE_ACTIVE && attempt.contact.end() == PickupContact.End.OPEN && !attempt.agentFinished) {
             attempt.flow.connected(attempt.id);
@@ -283,7 +283,7 @@ final class PickupCalls {
         @Override public void startAgent(String run) {
             if (!(request instanceof PickupForm.Live live)) {
                 handler.postDelayed(() -> {
-                    if (current != this || flow.state() != PickupCallFlow.State.CONNECTED) return;
+                    if (current != this || !(flow.state() instanceof PickupCallFlow.State.Connected)) return;
                     save(ArrivalSimulation.report(request.stay().route()));
                     flow.ended(id);
                 }, 1600);
@@ -372,7 +372,7 @@ final class PickupCalls {
                 return;
             }
             if (!agentFinished && (progress == LiveProgress.IDLE || progress == LiveProgress.AGENT)
-                    && flow.state() == PickupCallFlow.State.CONNECTED) stopAgent(id);
+                    && flow.state() instanceof PickupCallFlow.State.Connected) stopAgent(id);
         }
 
         void disconnected() {
@@ -387,8 +387,8 @@ final class PickupCalls {
             if (agentFinished) return;
             agentFinished = true;
             stopping = true;
-            if (terminateCall && contact.end() != PickupContact.End.DISCONNECTED && flow.state() != PickupCallFlow.State.READY
-                    && flow.state() != PickupCallFlow.State.UNOBSERVED) {
+            if (terminateCall && contact.end() != PickupContact.End.DISCONNECTED && !(flow.state() instanceof PickupCallFlow.State.Ready)
+                    && !(flow.state() instanceof PickupCallFlow.State.Unobserved)) {
                 if (call != null) requestHangup();
                 else {
                     contact.awaitHangupControl();
@@ -408,7 +408,7 @@ final class PickupCalls {
         private void finishWhenSettled() {
             if (!reportSettled || unbinding) return;
             if (contact.end() == PickupContact.End.DISCONNECTED) release("電話已斷線");
-            else if (flow.state() == PickupCallFlow.State.READY || flow.state() == PickupCallFlow.State.UNOBSERVED) release("尚未撥號");
+            else if (flow.state() instanceof PickupCallFlow.State.Ready || flow.state() instanceof PickupCallFlow.State.Unobserved) release("尚未撥號");
         }
 
         @Override public void stopAgent(String run) {

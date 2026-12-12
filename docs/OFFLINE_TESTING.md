@@ -1,8 +1,10 @@
 # 手機 App 離線驗證
 
-在專案根目錄執行 `python -B -m unittest discover -s tests -v`。需要 Python 3.10 以上、JDK 17、Android SDK 36，以及 Gradle 快取中的 org.json、Java-WebSocket 1.6.0 和 SLF4J API 2.0.13。org.json 是電腦執行 Java 測試時使用的套件，本次使用 20251224。請檢查結尾是否有跳過的測試。
+在專案根目錄執行 `python -B -m unittest discover -s tests -v`。需要 Python 3.10 以上、JDK 17、Kotlin 編譯器 2.3.21（`kotlinc` 在 PATH 上，或設定 `KOTLIN_HOME`）、Android SDK 36，以及 Gradle 快取中的 org.json、Java-WebSocket 1.6.0 和 SLF4J API 2.0.13。org.json 是電腦執行 Java 測試時使用的套件，本次使用 20251224。請檢查結尾是否有跳過的測試。
 
 測試使用合成音訊、假通話與本機 Java 程式，涵蓋收音、播放、逾時釋放、接送問答、SIM 交接和回報保存。
+
+通話狀態機 `PickupCallFlow.kt` 以 Kotlin 型別鎖住轉換。`test_illegal_transitions_do_not_compile` 先確認合法轉換能編譯，再逐行確認非法轉換被編譯器拒絕；`PickupCallTest` 逐格核對每個狀態收到每個事件後的下一個狀態與副作用。
 
 執行 `gradle --offline :app:assembleDebug :app:assembleDebugAndroidTest` 可建置手機 APK 與裝置驗收 APK。Pixel 實際通話的驗證範圍見[驗證紀錄](VALIDATION.md)。
 

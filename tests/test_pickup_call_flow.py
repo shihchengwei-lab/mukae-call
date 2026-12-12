@@ -23,6 +23,31 @@ def java_tool(name):
     return shutil.which(name)
 
 
+def kotlin_compiler():
+    """The Kotlin compiler and its standard library, from KOTLIN_HOME or kotlinc on PATH."""
+    home = os.environ.get("KOTLIN_HOME")
+    if not home:
+        found = shutil.which("kotlinc")
+        home = found and Path(found).resolve().parent.parent
+    if not home:
+        return None, None
+    suffix = ".bat" if os.name == "nt" else ""
+    compiler, stdlib = Path(home) / "bin" / ("kotlinc" + suffix), Path(home) / "lib/kotlin-stdlib.jar"
+    return (str(compiler), stdlib) if compiler.is_file() and stdlib.is_file() else (None, None)
+
+
+def compile_mixed(javac, kotlinc, stdlib, output, sources, classpath=()):
+    """Kotlin first, reading the Java sources it refers to, then Java against the Kotlin classes."""
+    kotlin = [str(path) for path in sources if str(path).endswith(".kt")]
+    java = [str(path) for path in sources if str(path).endswith(".java")]
+    path = os.pathsep.join(map(str, [output, *classpath, stdlib]))
+    if kotlin:
+        subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-cp", path, "-d", output, *kotlin, *java],
+                       check=True)
+    subprocess.run([javac, "-encoding", "UTF-8", "-cp", path, "-d", output, *java], check=True)
+    return path
+
+
 def debug_config(output):
     config = Path(output) / "BuildConfig.java"
     config.write_text("package dev.pixelprobe.mobile; final class BuildConfig { static final boolean DEBUG = true; }")
@@ -43,21 +68,85 @@ class PickupCallTests(unittest.TestCase):
 
     def test_simulation_and_call_order(self):
         javac, java = java_tool("javac"), java_tool("java")
-        if not javac or not java:
-            self.skipTest("Java 17+ is required for the Android call flow test")
-        app_sources = [MOBILE / (name + ".java") for name in
-                       ("PickupCallFlow", "PickupConversation", "ArrivalSimulation", "ArrivalRoute", "LivePlayback")]
+        kotlinc, stdlib = kotlin_compiler()
+        if not javac or not java or not kotlinc:
+            self.skipTest("Java 17+ and the Kotlin compiler are required for the Android call flow test")
+        app_sources = [MOBILE / name for name in
+                       ("PickupCallFlow.kt", "PickupConversation.java", "ArrivalSimulation.java",
+                        "ArrivalRoute.java", "LivePlayback.java")]
         sources = [ROOT / "tests/mobile/PickupCallTest.java", *app_sources,
                    *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             sources.append(debug_config(output))
-            subprocess.run([javac, "-encoding", "UTF-8", "-d", output, *map(str, sources)], check=True)
-            subprocess.run([java, "-cp", output, "dev.pixelprobe.mobile.PickupCallTest"], check=True)
+            classpath = compile_mixed(javac, kotlinc, stdlib, output, sources)
+            subprocess.run([java, "-cp", classpath, "dev.pixelprobe.mobile.PickupCallTest"], check=True)
+
+    def test_illegal_transitions_do_not_compile(self):
+        kotlinc, _ = kotlin_compiler()
+        if not java_tool("javac") or not kotlinc:
+            self.skipTest("Java 17+ and the Kotlin compiler are required for the call flow types")
+        flow = [MOBILE / "PickupCallFlow.kt", MOBILE / "PickupConversation.java"]
+        legal = """
+            package dev.pixelprobe.mobile
+            import dev.pixelprobe.mobile.PickupCallFlow.State
+            fun legal() {
+                val dialing: State.Dialing = State.Ready.dial()
+                val ringing: State.Ringing = dialing.ring()
+                val connected: State.Connected = ringing.connect()
+                val ended: State.Ended.AfterAgent = connected.hangUp()
+                val timedOut: State.Ended.TimedOut = dialing.expire().drop()
+                val dropped: State.Ended.NoConnection = ringing.drop()
+                val unobserved: State.Unobserved = dialing.unobserve("pending")
+            }
+        """
+        # Each line names a transition the call flow must never take.
+        illegal = [
+            "State.Ready.connect()",
+            "State.Ready.ring()",
+            "State.Ready.unobserve(\"pending\")",
+            "State.Ready.drop()",
+            "State.Ready.dial().ring().ring()",
+            "State.Ready.dial().connect().connect()",
+            "State.Ready.dial().connect().expire()",
+            "State.Ready.dial().connect().unobserve(\"pending\")",
+            "State.Ready.dial().connect().drop()",
+            "State.Ready.dial().expire().connect()",
+            "State.Ready.dial().expire().hangUp()",
+            "State.Ready.dial().unobserve(\"pending\").drop()",
+            "State.Ready.dial().unobserve(\"pending\").connect()",
+            "State.Ready.dial().drop().hangUp()",
+            "State.Ready.dial().connect().hangUp().drop()",
+            "State.Ready.dial().ring().hangUp()",
+            "State.Dialing(State.Ready).connect().dial()",
+            "State.Connected(State.Ready)",
+            "State.Ringing(State.Ready)",
+            "State.Ended.AfterAgent(State.Ready.dial())",
+            "State.Ended.TimedOut(State.Ready.dial())",
+            "State.Unobserved(State.Ready, \"pending\")",
+        ]
+        with tempfile.TemporaryDirectory() as output:
+            config = debug_config(output)
+            probe = Path(output) / "Probe.kt"
+            probe.write_text(legal, encoding="utf-8")
+            subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-d", output,
+                            str(probe), *map(str, flow), str(config)], check=True)
+            header = "package dev.pixelprobe.mobile\nimport dev.pixelprobe.mobile.PickupCallFlow.State\nfun illegal() {\n"
+            probe.write_text(header + "".join(f"    {line}\n" for line in illegal) + "}\n", encoding="utf-8")
+            compiled = subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-d", output,
+                                       str(probe), *map(str, flow), str(config)],
+                                      capture_output=True, text=True, encoding="utf-8")
+            self.assertNotEqual(compiled.returncode, 0, "An illegal transition compiled")
+            rejected = {int(line.split(":")[1]) for line in compiled.stderr.splitlines()
+                        if line.startswith(str(probe)) and ": error:" in line}
+            first = header.count("\n") + 1
+            for number, line in enumerate(illegal, start=first):
+                self.assertIn(number, rejected, f"Compiled an illegal transition: {line}")
 
     def test_duplex_audio_carrier_and_report(self):
         javac, java = java_tool("javac"), java_tool("java")
-        if not javac or not java:
-            self.skipTest("Java 17+ is required")
+        kotlinc, stdlib = kotlin_compiler()
+        if not javac or not java or not kotlinc:
+            self.skipTest("Java 17+ and the Kotlin compiler are required")
         sdk_roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
                      Path.home() / "Android/Sdk", Path.home() / "AppData/Local/Android/Sdk"]
         platform = next((Path(root) / "platforms/android-36/android.jar" for root in sdk_roots
@@ -72,13 +161,12 @@ class PickupCallTests(unittest.TestCase):
         sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
                    *[MOBILE / (name + ".java") for name in (
                        "HotelReplyNotes", "LiveDialogue", "LiveSocket", "OpenAiApi", "PickupConversation",
-                       "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute", "PickupCallFlow",
+                       "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
                        "PickupCalls", "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
-                   *sorted(MOBILE.parent.glob("*.java"))]
+                   MOBILE / "PickupCallFlow.kt", *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
-            classpath = os.pathsep.join(map(str, [output, *dependencies, platform]))
             sources += [debug_config(output), ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]
-            subprocess.run([javac, "-encoding", "UTF-8", "-cp", classpath, "-d", output, *map(str, sources)], check=True)
+            classpath = compile_mixed(javac, kotlinc, stdlib, output, sources, [*dependencies, platform])
             for test in ("LateCaptionTest", "CarrierHandoffTest", "PickupFormRequestTest"):
                 subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath, f"dev.pixelprobe.mobile.{test}"], cwd=ROOT, check=True)
             fixture = os.environ.get("MUKAE_INTERRUPT_REPLAY")

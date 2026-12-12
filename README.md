@@ -37,7 +37,7 @@
 
 手機與通話音訊程式在 `app/src/main/`，實機驗收程式在 `app/src/androidTest/`。
 
-使用 Java 17、Gradle 8.14.4 和 Android SDK 36，在專案根目錄執行 `gradle :app:assembleDebug`。將產生的 `app/build/outputs/apk/debug/app-debug.apk` 安裝到 Pixel。相依套件下載完成後，可加 `--offline` 離線建置。
+使用 Java 17、Kotlin 2.3.21（由 Gradle 外掛下載）、Gradle 8.14.4 和 Android SDK 36，在專案根目錄執行 `gradle :app:assembleDebug`。將產生的 `app/build/outputs/apk/debug/app-debug.apk` 安裝到 Pixel。相依套件下載完成後，可加 `--offline` 離線建置。
 
 本機測試使用 Python 3.10 以上版本，指令為 `python -B -m unittest discover -s tests -v`。[離線測試說明](docs/OFFLINE_TESTING.md)
 

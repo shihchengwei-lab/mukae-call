@@ -11,6 +11,7 @@ public final class PickupCallTest {
         cancelledBeforeConnection();
         unobservedDialCannotStartAgent();
         startupTimeoutWithoutPcm();
+        transitionTable();
         System.out.println("Pickup simulation, call order, and playback passed.");
     }
 
@@ -22,14 +23,14 @@ public final class PickupCallTest {
         phone.flow.connected("unrelated call");
         check(phone.agentStarts == 0, "a different call must not start the Agent");
         phone.clock.remove().run();
-        check(phone.flow.state() == PickupCallFlow.State.RINGING && phone.agentStarts == 0,
+        check(phone.flow.state() instanceof PickupCallFlow.State.Ringing && phone.agentStarts == 0,
                 "the Agent must remain silent while ringing");
         // The next event comes from the phone, with no Activity or UI action.
         phone.clock.remove().run();
         phone.flow.connected("haneda");
         check(phone.agentStarts == 1, "the matching connection must start the Agent exactly once");
         phone.clock.remove().run();
-        check(phone.flow.state() == PickupCallFlow.State.ENDED && phone.stops == 1, "call did not finish");
+        check(phone.flow.state() instanceof PickupCallFlow.State.Ended.AfterAgent && phone.stops == 1, "call did not finish");
         check(phone.summary.contains(ROUTE.stop())
                 && phone.summary.contains("未告知等候時間"), "wrong Chinese report");
     }
@@ -90,7 +91,7 @@ public final class PickupCallTest {
         phone.flow.ended("haneda");
         check(phone.dials == 1 && phone.agentStarts == 0 && phone.stops == 0,
                 "An unobserved or late call gained authority");
-        check(phone.flow.state() == PickupCallFlow.State.UNOBSERVED && phone.summary.equals(unknown),
+        check(phone.flow.state() instanceof PickupCallFlow.State.Unobserved && phone.summary.equals(unknown),
                 "An unknown call was treated as disconnected");
     }
 
@@ -105,6 +106,89 @@ public final class PickupCallTest {
             } catch (java.io.IOException expected) { }
         }
         check(playback.next() == null, "Timed out session played audio");
+    }
+
+    // Every reachable state against every event, for the matching attempt and for another attempt.
+    private static final String[] PATHS = {"", "s", "sr", "sc", "srx", "su", "sre", "sce", "sxe"};
+    private static final String[] REACHED = {"Ready", "Dialing", "Ringing", "Connected", "ConnectionTimeout",
+            "Unobserved", "NoConnection", "AfterAgent", "TimedOut"};
+    private static final String EVENTS = "srcuxe";
+
+    private static void transitionTable() {
+        String[][] expected = {
+                // start, ringing, connected, unobserved, expire, ended
+                {"Dialing:status,dial", "Ready", "Ready", "Ready", "Ready", "Ready"},
+                {"Dialing", "Ringing:status", "Connected:status,startAgent", "Unobserved:status,result",
+                        "ConnectionTimeout", "NoConnection:status,result"},
+                {"Ringing", "Ringing", "Connected:status,startAgent", "Unobserved:status,result",
+                        "ConnectionTimeout", "NoConnection:status,result"},
+                {"Connected", "Connected", "Connected", "Connected", "Connected", "AfterAgent:status,stopAgent"},
+                {"ConnectionTimeout", "ConnectionTimeout", "ConnectionTimeout", "ConnectionTimeout",
+                        "ConnectionTimeout", "TimedOut:status,result"},
+                {"Unobserved", "Unobserved", "Unobserved", "Unobserved", "Unobserved", "Unobserved"},
+                {"NoConnection", "NoConnection", "NoConnection", "NoConnection", "NoConnection", "NoConnection"},
+                {"AfterAgent", "AfterAgent", "AfterAgent", "AfterAgent", "AfterAgent", "AfterAgent"},
+                {"TimedOut", "TimedOut", "TimedOut", "TimedOut", "TimedOut", "TimedOut"},
+        };
+        for (int row = 0; row < PATHS.length; row++) {
+            for (int column = 0; column < EVENTS.length(); column++) {
+                char event = EVENTS.charAt(column);
+                for (boolean matching : new boolean[]{true, false}) {
+                    var port = new RecordingPort();
+                    for (char step : PATHS[row].toCharArray()) port.apply(step, "haneda");
+                    String before = port.name();
+                    check(before.equals(REACHED[row]), "path " + PATHS[row] + " reached " + before);
+                    port.effects.clear();
+                    boolean expired = port.apply(event, matching ? "haneda" : "old-call");
+                    // expireConnectionWait carries no attempt id, so it applies either way.
+                    String want = matching || event == 'x' || event == 's' ? expected[row][column] : before;
+                    String got = port.name() + (port.effects.isEmpty() ? "" : ":" + String.join(",", port.effects));
+                    check(got.equals(want), "state " + before + " event " + event + " matching=" + matching
+                            + " gave " + got + ", expected " + want);
+                    if (event == 'x') check(expired == !port.name().equals(before),
+                            "expireConnectionWait reported the wrong result from " + before);
+                }
+            }
+        }
+        var timedOut = new RecordingPort();
+        for (char step : "sxe".toCharArray()) timedOut.apply(step, "haneda");
+        check(timedOut.summary.equals(PickupConversation.PendingReason.CONNECTION_TIMEOUT.report()),
+                "A timed-out call reported the wrong reason");
+        var dropped = new RecordingPort();
+        for (char step : "sre".toCharArray()) dropped.apply(step, "haneda");
+        check(dropped.summary.equals(PickupConversation.PendingReason.NO_CONNECTION.report()),
+                "An unanswered call reported the wrong reason");
+        var unobserved = new RecordingPort();
+        for (char step : "su".toCharArray()) unobserved.apply(step, "haneda");
+        check(((PickupCallFlow.State.Unobserved) unobserved.flow.state()).getPending().equals("pending"),
+                "An unobserved call lost its pending report");
+    }
+
+    private static final class RecordingPort implements PickupCallFlow.Port {
+        final PickupCallFlow flow = new PickupCallFlow("haneda", this);
+        final java.util.List<String> effects = new java.util.ArrayList<>();
+        String summary = "";
+
+        boolean apply(char event, String attempt) {
+            switch (event) {
+                case 's' -> flow.start(ROUTE.phone());
+                case 'r' -> flow.ringing(attempt);
+                case 'c' -> flow.connected(attempt);
+                case 'u' -> flow.unobserved(attempt, "pending");
+                case 'x' -> { return flow.expireConnectionWait(); }
+                case 'e' -> flow.ended(attempt);
+                default -> throw new IllegalArgumentException(String.valueOf(event));
+            }
+            return false;
+        }
+
+        String name() { return flow.state().getClass().getSimpleName(); }
+
+        @Override public void dial(String id, String number) { effects.add("dial"); }
+        @Override public void startAgent(String id) { effects.add("startAgent"); }
+        @Override public void stopAgent(String id) { effects.add("stopAgent"); }
+        @Override public void status(String text) { effects.add("status"); }
+        @Override public void result(String text) { effects.add("result"); summary = text; }
     }
 
     private static void check(boolean condition, String reason) {

@@ -38,7 +38,7 @@ public final class PickupFormRequestTest {
         events.remove().run();
         check(reports.isEmpty(), "Spoke while ringing");
         events.remove().run();
-        check(call.flow.state() == PickupCallFlow.State.ENDED && reports.size() == 1
+        check(call.flow.state() instanceof PickupCallFlow.State.Ended.AfterAgent && reports.size() == 1
                 && reports.get(0).contains(sim.stay().route().stop()) && reports.get(0).contains("未告知等候時間"),
                 "Arrival call failed without ETA");
         return reports.get(0);
