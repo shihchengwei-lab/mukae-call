@@ -1,5 +1,5 @@
 Mukae 0.1
-Original Mukae code in app/ and tests/ is distributed under GPL-2.0-only, without warranty.
+Original Mukae code in app/ and tests/ is distributed under GPL-3.0-only, without warranty.
 
 Research reference: sparkcyf/android-voice-sip-agent
 https://github.com/sparkcyf/android-voice-sip-agent/tree/5105a1f447ffa25ba32d0620dbeef44bbc1705ce
@@ -16,3 +16,7 @@ The separately installed Shizuku manager is distributed by RikkaApps.
 
 The Android app uses Java-WebSocket 1.6.0 and SLF4J API 2.0.13 (MIT).
 Their license texts are included in app/src/main/assets/licenses/.
+
+The Android app uses the Kotlin Standard Library 2.3.21 (Apache-2.0, copyright
+2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors).
+Its license is included in app/src/main/assets/licenses/Kotlin-stdlib.txt.

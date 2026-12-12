@@ -4,7 +4,7 @@ import java.lang.reflect.*;
 import java.util.Arrays;
 
 /** Android app_process shell probe. Reflection preserves a dependency-free Java build.
- * GPL-2.0-only. See NOTICE for the inspected GPL reference implementation.
+ * GPL-3.0-only. See NOTICE for the inspected GPL reference implementation.
  * No recorder files, network sockets, auto-dial, permission grants, or settings writes.
  */
 public final class ProbeSession {

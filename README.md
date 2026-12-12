@@ -45,4 +45,4 @@
 
 ## 授權
 
-Mukae 的原創程式採 **GPL-2.0-only**。App 使用的 Shizuku API／Provider、Java-WebSocket 和 SLF4J API 採 MIT 授權。完整條款與來源見 [LICENSE](LICENSE)、[NOTICE](NOTICE) 及[第三方授權聲明](app/src/main/assets/licenses/)。
+Mukae 的原創程式採 **GPL-3.0-only**。App 使用的 Shizuku API／Provider、Java-WebSocket 和 SLF4J API 採 MIT 授權，Kotlin 標準庫採 Apache-2.0 授權。完整條款與來源見 [LICENSE](LICENSE)、[NOTICE](NOTICE) 及[第三方授權聲明](app/src/main/assets/licenses/)。
