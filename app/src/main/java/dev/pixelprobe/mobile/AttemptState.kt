@@ -14,11 +14,14 @@ internal sealed interface AgentState {
 
     /** Running, and nobody asked it to stop. Only here may the agent start. */
     data object Active : Running {
-        fun stop(): Stopping = Stopping(this)
+        fun stop(deadline: StopDeadline): Stopping = Stopping(this, deadline)
     }
 
-    /** Asked to stop. It can still end with a report. */
-    class Stopping(from: Active) : Running
+    /**
+     * Asked to stop. It can still end with a report, but only until [deadline]:
+     * a Stopping cannot be built without one, and a deadline cannot exist without its timer.
+     */
+    class Stopping(from: Active, val deadline: StopDeadline) : Running
 
     /** The report is chosen and is being written. */
     class Ending(from: Running) : AgentState {
@@ -27,6 +30,25 @@ internal sealed interface AgentState {
 
     /** The report is written. */
     class Settled(from: Ending) : AgentState
+}
+
+/**
+ * The time limit on Stopping. The only way to get one is [arm], which hands the timer to the
+ * caller's scheduler first, so every Stopping has a timer set that ends it when time is up.
+ */
+internal class StopDeadline private constructor(val afterMs: Long) {
+    companion object {
+        /**
+         * How long the audio service may take to finish after it is told to stop. Its normal
+         * finish takes well under a second; 10 seconds matches the app's other waits on the service.
+         */
+        const val STOP_LIMIT_MS = 10_000L
+
+        fun arm(schedule: (Long, Runnable) -> Unit, expire: Runnable): StopDeadline {
+            schedule(STOP_LIMIT_MS, expire)
+            return StopDeadline(STOP_LIMIT_MS)
+        }
+    }
 }
 
 /**

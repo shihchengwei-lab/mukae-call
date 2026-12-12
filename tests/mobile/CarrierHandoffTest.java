@@ -164,6 +164,29 @@ public final class CarrierHandoffTest {
             Handler.fire(300);
             check(ipc.isEmpty() && call.hangups == hangups + 1, "Late reply restarted a retired attempt");
         }
+        // The audio service is told to stop but keeps answering that the agent is still running.
+        // The stop deadline must end the attempt so the app leaves the call.
+        Handler.timers.clear();
+        var stuck = new PickupCalls(new Context() {
+            @Override public <T> T getSystemService(Class<T> type) {
+                return type.cast(type == TelecomManager.class ? telecom : new RoleManager());
+            }
+        }, Runnable::run, Runnable::run, Runnable::run);
+        var hung = stuck.start(request);
+        Shizuku.connection.onServiceConnected(null, null);
+        call.details.marker = telecom.marker;
+        call.details.state = Call.STATE_ACTIVE;
+        stuck.telecomEvent(call, false, false);
+        IProbe.audio.progress = LiveProgress.AGENT;
+        Handler.fire(300);
+        call.details.state = Call.STATE_DISCONNECTING;
+        stuck.telecomEvent(call, false, false);
+        call.details.state = Call.STATE_DISCONNECTED;
+        stuck.telecomEvent(call, true, false);
+        for (int poll = 0; poll < 20; poll++) Handler.fire(300);
+        check(stuck.busy(), "Attempt ended while the service was still finishing");
+        Handler.fire(StopDeadline.STOP_LIMIT_MS);
+        check(!stuck.busy() && hung.report().startsWith("待確認"), "A service that never finished kept the app in the call");
         System.out.println("Offline SIM handoff passed");
     }
 }

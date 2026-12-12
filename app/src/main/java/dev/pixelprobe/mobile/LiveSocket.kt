@@ -5,6 +5,7 @@ import dev.pixelprobe.MuLaw
 import org.java_websocket.WebSocketImpl
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.drafts.Draft_6455
+import org.java_websocket.framing.CloseFrame
 import org.java_websocket.handshake.ServerHandshake
 import org.json.JSONObject
 import java.io.IOException
@@ -32,6 +33,11 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
 
     override fun onMessage(message: String?) {
         try {
+            // Deep nesting is refused before parsing: Android's org.json parses it by recursion.
+            if (message != null && !jsonNestingWithin(message, MAX_NESTING)) {
+                fail("Invalid GPT-Live response")
+                return
+            }
             val event = JSONObject(message)
             when (val type = event.getString("type")) {
                 "session.started" -> {
@@ -43,7 +49,7 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
                     session.updateAndGet { state ->
                         when (state) {
                             is LiveSession.Opening -> state.start()
-                            is LiveSession.Live, is LiveSession.Failed -> state
+                            is LiveSession.Live, is LiveSession.Ended -> state
                         }
                     }
                 }
@@ -53,10 +59,34 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
             }
         } catch (error: Exception) {
             fail(if (error is IOException) error.message else "Invalid GPT-Live response")
-        } catch (tooDeep: StackOverflowError) {
-            // Android's org.json parses nesting by recursion. An Error here would end the
-            // socket's read thread without onClose or onError, so the call would go on with a silent AI.
-            fail("Invalid GPT-Live response")
+        }
+    }
+
+    /**
+     * The read thread's whole body. However the library's loop stops, by returning or by
+     * throwing anything at all, an Error included, the session moves to an ended state here,
+     * and the type of [LiveSession.Healthy.readEnded] has no healthy state to move to.
+     * Nothing is thrown on: on Android a throwable that leaves any thread ends the whole app.
+     */
+    final override fun run() {
+        val end = try {
+            super.run()
+            ReadEnd.Returned
+        } catch (thrown: Throwable) {
+            ReadEnd.Threw(thrown)
+        }
+        val before = session.getAndUpdate { state ->
+            when (state) {
+                is LiveSession.Healthy -> state.readEnded(end, requestedClose)
+                is LiveSession.Ended -> state
+            }
+        }
+        try {
+            // The library skipped its own close, so stop the connection and its writer thread here.
+            if (end is ReadEnd.Threw) (getConnection() as WebSocketImpl).closeConnection(CloseFrame.ABNORMAL_CLOSE, "read stopped")
+            if (before is LiveSession.Healthy && session.get() is LiveSession.Failed) onSessionFailure()
+        } catch (ignored: Throwable) {
+            // The session has already ended above; this thread ends quietly.
         }
     }
 
@@ -100,7 +130,7 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
         session.updateAndGet { state ->
             when (state) {
                 is LiveSession.Healthy -> state.fail(reason)
-                is LiveSession.Failed -> state
+                is LiveSession.Ended -> state
             }
         }
     }
@@ -114,6 +144,28 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
 
     companion object {
         private val ENDPOINT: URI = URI.create("wss://api.openai.com/v1/live/sessions")
+
+        /** GPT-Live events nest a few levels. Anything deeper than this is not a GPT-Live event. */
+        private const val MAX_NESTING = 32
+
+        /** True when no object or array in this JSON text sits deeper than [limit]. Text inside strings is skipped. */
+        @JvmStatic fun jsonNestingWithin(text: String, limit: Int): Boolean {
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (c in text) {
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (c == '\\') escaped = true
+                    else if (c == '"') inString = false
+                } else when (c) {
+                    '"' -> inString = true
+                    '[', '{' -> if (++depth > limit) return false
+                    ']', '}' -> depth--
+                }
+            }
+            return true
+        }
 
         @JvmStatic fun speechEnergy(pcm: ByteArray, length: Int): Boolean {
             var energy = 0L

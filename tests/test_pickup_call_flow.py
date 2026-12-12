@@ -160,12 +160,23 @@ class PickupCallTests(unittest.TestCase):
             package dev.pixelprobe.mobile
             fun main() {
                 val active: AgentState.Active = AgentState.Active
-                val settled: AgentState.Settled = active.stop().end().settle()
+                var armed = 0L
+                val deadline = StopDeadline.arm({ ms, _ -> armed = ms }, Runnable {})
+                check(armed == StopDeadline.STOP_LIMIT_MS && deadline.afterMs == armed)
+                val asked: AgentState.Stopping = active.stop(deadline)
+                check(asked.deadline === deadline)
+                val settled: AgentState.Settled = asked.end().settle()
                 val ended: AgentState.Ending = active.end()
                 check(ended.settle() !== settled)
                 val released: AudioBinding.Released = AudioBinding.Unbound.bind().unbind().done()
                 val live: LiveSession.Live = LiveSession.Opening.start()
                 check(live.fail("lost").reason == "lost" && LiveSession.Opening.fail("early").reason == "early")
+                // However the read thread stops, the session ends.
+                val ends = listOf(ReadEnd.Returned, ReadEnd.Threw(StackOverflowError()))
+                for (end in ends) for (requested in listOf(true, false)) for (from in listOf(LiveSession.Opening, live)) {
+                    val after: LiveSession.Ended = from.readEnded(end, requested)
+                    check((after is LiveSession.Closed) == (end == ReadEnd.Returned && requested))
+                }
                 val running = ProbeWorker.Idle.READY.begin()
                 check(running.label == "RUNNING" && !running.cancelled)
                 val stopping = running.cancel()
@@ -188,11 +199,14 @@ class PickupCallTests(unittest.TestCase):
         # Each line names a transition these states must never take.
         illegal = [
             "AgentState.Active.settle()",
-            "AgentState.Active.stop().stop()",
+            "AgentState.Active.stop()",
+            "AgentState.Active.stop(d).stop(d)",
+            "AgentState.Stopping(AgentState.Active)",
+            "StopDeadline(10_000L)",
             "AgentState.Active.end().end()",
-            "AgentState.Active.end().stop()",
+            "AgentState.Active.end().stop(d)",
             "AgentState.Active.end().settle().end()",
-            "AgentState.Stopping(AgentState.Active.end())",
+            "AgentState.Stopping(AgentState.Active.end(), d)",
             "AgentState.Settled(AgentState.Active)",
             "AudioBinding.Unbound.unbind()",
             "AudioBinding.Unbound.done()",
@@ -205,6 +219,9 @@ class PickupCallTests(unittest.TestCase):
             "LiveSession.Opening.fail(\"x\").start()",
             "LiveSession.Live(LiveSession.Opening.start())",
             "LiveSession.Failed(LiveSession.Opening.fail(\"x\"), \"y\")",
+            "LiveSession.Opening.fail(\"x\").readEnded(ReadEnd.Returned, true)",
+            "LiveSession.Closed(LiveSession.Opening.fail(\"x\"))",
+            "val stillHealthy: LiveSession.Healthy = LiveSession.Opening.readEnded(ReadEnd.Returned, false)",
             "ProbeWorker.Idle.READY.cancel()",
             "ProbeWorker.Idle.READY.close()",
             "ProbeWorker.Idle.READY.finish(0)",
@@ -232,7 +249,8 @@ class PickupCallTests(unittest.TestCase):
                                  capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(ran.returncode, 0, ran.stderr)
             self.assertEqual(ran.stdout.strip(), "ok")
-            rejected_lines(self, kotlinc, output, states, "package dev.pixelprobe.mobile\nfun illegal() {\n", illegal)
+            rejected_lines(self, kotlinc, output, states, "package dev.pixelprobe.mobile\nfun illegal() {\n"
+                           "val d = StopDeadline.arm({ _, _ -> }, Runnable {})\n", illegal)
 
     def test_duplex_audio_carrier_and_report(self):
         javac, java = java_tool("javac"), java_tool("java")
@@ -253,7 +271,7 @@ class PickupCallTests(unittest.TestCase):
         sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
                    ROOT / "tests/mobile/FuzzRegressionTest.java",
                    *[MOBILE / (name + ".java") for name in (
-                       "HotelReplyNotes", "LiveDialogue", "OpenAiApi", "PickupConversation",
+                       "HotelReplyNotes", "WholeCharacters", "LiveDialogue", "OpenAiApi", "PickupConversation",
                        "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
                        "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
                    *[MOBILE / (name + ".kt") for name in (

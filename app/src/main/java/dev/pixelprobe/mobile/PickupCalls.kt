@@ -411,7 +411,10 @@ internal class PickupCalls(
                 return
             }
             when (val state = agent) {
-                is AgentState.Active -> agent = state.stop()
+                is AgentState.Active -> agent = state.stop(StopDeadline.arm({ ms, action -> handler.postDelayed(action, ms) }) {
+                    // The service did not finish in time. End the agent so the app leaves the call.
+                    if (current === this && agent is AgentState.Stopping) agentEnded(PendingReason.AUDIO_INTERRUPTED.report())
+                })
                 is AgentState.Stopping, is AgentState.Ending, is AgentState.Settled -> {}
             }
             val peer = service

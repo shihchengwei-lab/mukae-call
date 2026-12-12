@@ -12,7 +12,7 @@
 
 ### 正式通話的插話重播
 
-SIM 通話使用 `LiveDialogue`，共用傳輸在 `LiveSocket`。`LateCaptionTest` 重播道謝音訊後的更正，`CarrierHandoffTest` 核對音訊結束與電話斷線的先後。`FuzzRegressionTest` 保留模糊測試找到的兩個問題：極深巢狀的 JSON 訊息不可讓 `LiveSocket` 的讀取執行緒無聲結束，4000 字的字幕上限不可切開表情符號這類占兩個 UTF-16 單位的字；它也以固定種子對 `LiveSocket.onMessage` 送 2000 組亂造訊息，確認例外不外洩、第一個失敗原因不被改寫。注意：手機上用的是 Android 內建的 org.json，離線測試用的是 org.json 20251224，兩者對格式錯誤的訊息處理不同（例如把數字當字串讀），所以 JSON 解析的行為仍要在實機上確認。
+SIM 通話使用 `LiveDialogue`，共用傳輸在 `LiveSocket`。`LateCaptionTest` 重播道謝音訊後的更正，`CarrierHandoffTest` 核對音訊結束與電話斷線的先後。`FuzzRegressionTest` 保留模糊測試找到的問題。連線：超過 32 層巢狀的 JSON 訊息在解析前就被判為無效；`LiveSocket.run()` 包住整個讀取執行緒，不論迴圈正常返回或丟出任何東西（含 `StackOverflowError`、`OutOfMemoryError`），都經由 `LiveSession.Healthy.readEnded` 進入 `Failed` 或 `Closed`，這個函式的回傳型別裡沒有未結束的狀態；測試用本機回環伺服器讓讀取執行緒真的丟出錯誤，確認連線判為失敗、沒有東西逃出執行緒、兩條連線執行緒都結束。字幕：`WholeCharacters` 只存完整字元，跨兩段送來的表情符號會接回，落單的半個字換成 U+FFFD。它也以固定種子對 `LiveSocket.onMessage` 送 2000 組亂造訊息，確認例外不外洩、第一個失敗原因不被改寫。`CarrierHandoffTest` 的最後一段模擬音訊服務收到停止後一直不結束：`AgentState.Stopping` 必須帶 `StopDeadline` 才建得出來，而 `StopDeadline` 只能由 `arm` 先排好計時器再產生，期限 `STOP_LIMIT_MS`（10 秒）一到就結束這次通話。注意：手機上用的是 Android 內建的 org.json，離線測試用的是 org.json 20251224，兩者對格式錯誤的訊息處理不同（例如把數字當字串讀），所以 JSON 解析的行為仍要在實機上確認。
 
 選用的 `DialogueTimingReplay` 使用先前保存的合成櫃檯 PCM、實際播放樣本與收包時間紀錄。在 PowerShell 將 `$env:MUKAE_INTERRUPT_REPLAY` 設為錄音檔共用路徑前綴（例如專案下的 `.local-state/native-turns/native-exact`），再執行上方離線測試。前綴後應有 `-in.pcm`、`-out.pcm` 和 `.txt`。測試逐框核對正式 WebSocket 送出佇列中的音訊，依原紀錄的有聲位置重建模型封包，無聲框補零，再以模擬播放端每 20 ms 消耗一框。
 

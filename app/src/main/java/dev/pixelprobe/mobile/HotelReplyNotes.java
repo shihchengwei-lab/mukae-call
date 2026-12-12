@@ -3,13 +3,10 @@ package dev.pixelprobe.mobile;
 /** Unattributed caption deltas can only contribute to the local pending report. */
 final class HotelReplyNotes {
     private static final int LIMIT = 4000;
-    private final StringBuilder text = new StringBuilder();
+    private final WholeCharacters text = new WholeCharacters(LIMIT);
 
     void caption(String delta) {
-        int end = Math.min(LIMIT - text.length(), delta.length());
-        // Do not keep half of a character that needs two UTF-16 units, such as an emoji.
-        if (end > 0 && end < delta.length() && Character.isHighSurrogate(delta.charAt(end - 1))) end--;
-        text.append(delta, 0, end);
+        text.append(delta);
     }
 
     String pendingReport() {
