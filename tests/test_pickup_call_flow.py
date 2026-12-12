@@ -54,6 +54,21 @@ def debug_config(output):
     return config
 
 
+def rejected_lines(test, kotlinc, output, sources, header, illegal):
+    """Compile one illegal line per row and assert the compiler rejects every row."""
+    probe = Path(output) / "Illegal.kt"
+    probe.write_text(header + "".join(f"    {line}\n" for line in illegal) + "}\n", encoding="utf-8")
+    compiled = subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-d", str(Path(output) / "illegal"),
+                               str(probe), *map(str, sources)],
+                              capture_output=True, text=True, encoding="utf-8")
+    test.assertNotEqual(compiled.returncode, 0, "An illegal transition compiled")
+    rejected = {int(line.split(":")[1]) for line in compiled.stderr.splitlines()
+                if line.startswith(str(probe)) and ": error:" in line}
+    first = header.count("\n") + 1
+    for number, line in enumerate(illegal, start=first):
+        test.assertIn(number, rejected, f"Compiled an illegal transition: {line}")
+
+
 class PickupCallTests(unittest.TestCase):
     def test_phone_audio_core_and_lifecycle(self):
         javac, java = java_tool("javac"), java_tool("java")
@@ -131,16 +146,93 @@ class PickupCallTests(unittest.TestCase):
             subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-d", output,
                             str(probe), *map(str, flow), str(config)], check=True)
             header = "package dev.pixelprobe.mobile\nimport dev.pixelprobe.mobile.PickupCallFlow.State\nfun illegal() {\n"
-            probe.write_text(header + "".join(f"    {line}\n" for line in illegal) + "}\n", encoding="utf-8")
-            compiled = subprocess.run([kotlinc, "-jvm-target", "17", "-nowarn", "-d", output,
-                                       str(probe), *map(str, flow), str(config)],
-                                      capture_output=True, text=True, encoding="utf-8")
-            self.assertNotEqual(compiled.returncode, 0, "An illegal transition compiled")
-            rejected = {int(line.split(":")[1]) for line in compiled.stderr.splitlines()
-                        if line.startswith(str(probe)) and ": error:" in line}
-            first = header.count("\n") + 1
-            for number, line in enumerate(illegal, start=first):
-                self.assertIn(number, rejected, f"Compiled an illegal transition: {line}")
+            rejected_lines(self, kotlinc, output, [*flow, config], header, illegal)
+
+    def test_attempt_socket_and_worker_states(self):
+        kotlinc, stdlib = kotlin_compiler()
+        javac, java = java_tool("javac"), java_tool("java")
+        if not javac or not java or not kotlinc:
+            self.skipTest("Java 17+ and the Kotlin compiler are required for the state types")
+        states = [MOBILE / name for name in ("AttemptState.kt", "LiveSession.kt", "ProbeWorker.kt", "LiveProgress.java")]
+        # Every legal path, with what each state reports along the way.
+        legal = """
+            @file:JvmName("StateChecks")
+            package dev.pixelprobe.mobile
+            fun main() {
+                val active: AgentState.Active = AgentState.Active
+                val settled: AgentState.Settled = active.stop().end().settle()
+                val ended: AgentState.Ending = active.end()
+                check(ended.settle() !== settled)
+                val released: AudioBinding.Released = AudioBinding.Unbound.bind().unbind().done()
+                val live: LiveSession.Live = LiveSession.Opening.start()
+                check(live.fail("lost").reason == "lost" && LiveSession.Opening.fail("early").reason == "early")
+                val running = ProbeWorker.Idle.READY.begin()
+                check(running.label == "RUNNING" && !running.cancelled)
+                val stopping = running.cancel()
+                check(stopping.label == "STOPPING" && stopping.cancelled)
+                check(running.finish(0).label == "DONE" && !running.finish(0).cancelled)
+                check(stopping.finish(0).label == "STOPPED" && stopping.finish(0).cancelled)
+                check(running.finish(1).label == "ERROR" && stopping.finish(1).label == "ERROR")
+                val closing: ProbeWorker.Closing = stopping.close()
+                check(closing.cancelled && running.close().label == "STOPPING")
+                check(stopping.finish(0).begin().label == "RUNNING")
+                val agent = LiveStage.Agent(LiveStage.Idle)
+                check(LiveStage.Idle.code == LiveProgress.IDLE && agent.code == LiveProgress.AGENT)
+                check(agent.release().code == LiveProgress.AUDIO_RELEASED)
+                check(agent.release().finish().code == LiveProgress.FINISHED)
+                check(agent.fail().code == LiveProgress.AUDIO_FAILED && agent.release().fail().code == LiveProgress.AUDIO_FAILED)
+                check(LiveStage.Agent(agent.fail()).code == LiveProgress.AGENT)
+                println("ok")
+            }
+        """
+        # Each line names a transition these states must never take.
+        illegal = [
+            "AgentState.Active.settle()",
+            "AgentState.Active.stop().stop()",
+            "AgentState.Active.end().end()",
+            "AgentState.Active.end().stop()",
+            "AgentState.Active.end().settle().end()",
+            "AgentState.Stopping(AgentState.Active.end())",
+            "AgentState.Settled(AgentState.Active)",
+            "AudioBinding.Unbound.unbind()",
+            "AudioBinding.Unbound.done()",
+            "AudioBinding.Unbound.bind().bind()",
+            "AudioBinding.Unbound.bind().unbind().bind()",
+            "AudioBinding.Unbound.bind().unbind().done().bind()",
+            "AudioBinding.Released(AudioBinding.Unbound.bind())",
+            "LiveSession.Opening.start().start()",
+            "LiveSession.Opening.fail(\"x\").fail(\"y\")",
+            "LiveSession.Opening.fail(\"x\").start()",
+            "LiveSession.Live(LiveSession.Opening.start())",
+            "LiveSession.Failed(LiveSession.Opening.fail(\"x\"), \"y\")",
+            "ProbeWorker.Idle.READY.cancel()",
+            "ProbeWorker.Idle.READY.close()",
+            "ProbeWorker.Idle.READY.finish(0)",
+            "ProbeWorker.Idle.READY.begin().begin()",
+            "ProbeWorker.Idle.READY.begin().cancel().cancel()",
+            "ProbeWorker.Idle.READY.begin().close().finish(0)",
+            "ProbeWorker.Idle.READY.begin().close().close()",
+            "ProbeWorker.Idle.READY.begin().close().begin()",
+            "ProbeWorker.Idle(\"DONE\", false)",
+            "ProbeWorker.Idle.after(ProbeWorker.Idle.READY.begin().close(), 0)",
+            "LiveStage.Idle.release()",
+            "LiveStage.Idle.fail()",
+            "LiveStage.Agent(LiveStage.Idle).finish()",
+            "LiveStage.Agent(LiveStage.Idle).release().release()",
+            "LiveStage.Agent(LiveStage.Idle).release().finish().fail()",
+            "LiveStage.Agent(LiveStage.Idle).fail().fail()",
+            "LiveStage.Finished(LiveStage.Agent(LiveStage.Idle))",
+            "LiveStage.Failed(LiveStage.Idle)",
+        ]
+        with tempfile.TemporaryDirectory() as output:
+            probe = Path(output) / "StateChecks.kt"
+            probe.write_text(legal, encoding="utf-8")
+            path = compile_mixed(javac, kotlinc, stdlib, output, [probe, *states])
+            ran = subprocess.run([java, "-cp", path, "dev.pixelprobe.mobile.StateChecks"],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual(ran.stdout.strip(), "ok")
+            rejected_lines(self, kotlinc, output, states, "package dev.pixelprobe.mobile\nfun illegal() {\n", illegal)
 
     def test_duplex_audio_carrier_and_report(self):
         javac, java = java_tool("javac"), java_tool("java")
@@ -160,10 +252,12 @@ class PickupCallTests(unittest.TestCase):
             self.skipTest("Android SDK 36 and cached JVM JSON, WebSocket and SLF4J libraries are required")
         sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
                    *[MOBILE / (name + ".java") for name in (
-                       "HotelReplyNotes", "LiveDialogue", "LiveSocket", "OpenAiApi", "PickupConversation",
+                       "HotelReplyNotes", "LiveDialogue", "OpenAiApi", "PickupConversation",
                        "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
-                       "PickupCalls", "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
-                   MOBILE / "PickupCallFlow.kt", *sorted(MOBILE.parent.glob("*.java"))]
+                       "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
+                   *[MOBILE / (name + ".kt") for name in (
+                       "PickupCallFlow", "PickupCalls", "AttemptState", "LiveSocket", "LiveSession")],
+                   *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             sources += [debug_config(output), ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]
             classpath = compile_mixed(javac, kotlinc, stdlib, output, sources, [*dependencies, platform])

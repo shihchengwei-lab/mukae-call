@@ -23,9 +23,9 @@ final class LiveDialogue implements ProbeSession.LiveAudio, AutoCloseable {
                 + "沈黙や相づちに催促は不要です。訂正や質問があれば応じてください。"
                 + "\n到着連絡の資料：" + JSONObject.quote(notice));
         socket = new LiveSocket(api.model(), key, request) {
-            @Override void onSessionStarted() throws IOException { sessionStarted(); }
-            @Override void onSessionFailure() { transportFailed(); }
-            @Override void onEvent(String type, JSONObject event) throws Exception {
+            @Override public void onSessionStarted() throws IOException { sessionStarted(); }
+            @Override public void onSessionFailure() { transportFailed(); }
+            @Override public void onEvent(String type, JSONObject event) throws Exception {
                 receive(type, event);
             }
         };

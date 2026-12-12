@@ -6,6 +6,8 @@
 
 通話狀態機 `PickupCallFlow.kt` 以 Kotlin 型別鎖住轉換。`test_illegal_transitions_do_not_compile` 先確認合法轉換能編譯，再逐行確認非法轉換被編譯器拒絕；`PickupCallTest` 逐格核對每個狀態收到每個事件後的下一個狀態與副作用。
 
+通話嘗試（`AttemptState.kt`，供 `PickupCalls.kt` 使用）、GPT-Live 連線（`LiveSession.kt`，供 `LiveSocket.kt` 使用）和音訊服務工作執行緒（`ProbeWorker.kt`，供 `ProbeUserService.kt` 使用）也以 Kotlin 型別鎖住轉換。`test_attempt_socket_and_worker_states` 先編譯並執行合法路徑，核對每個狀態回報的標籤與進度碼，再逐行確認非法轉換被編譯器拒絕。`ProbeUserService.kt` 依賴 Shizuku 與 Android 系統服務，離線測試沿用替身，不編譯它本身。
+
 執行 `gradle --offline :app:assembleDebug :app:assembleDebugAndroidTest` 可建置手機 APK 與裝置驗收 APK。Pixel 實際通話的驗證範圍見[驗證紀錄](VALIDATION.md)。
 
 ### 正式通話的插話重播
