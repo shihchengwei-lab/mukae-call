@@ -51,12 +51,14 @@ public final class PickupFormRequestTest {
         var requests = new ArrayList<PickupForm.Ready>();
         var form = new PickupForm(activity, new LinearLayout(), new LinearLayout(), new LinearLayout(), () -> {});
         var guest = field(form, "bookingName", EditText.class);
+        var romaji = field(form, "romaji", EditText.class);
         var number = field(form, "bookingNumber", EditText.class);
         var people = field(form, "partySize", Spinner.class);
         var bags = field(form, "luggage", Spinner.class);
         field(form, "add", Button.class).performClick();
         field(form, "example", Button.class).performClick();
         guest.setText("山田テスト");
+        romaji.setText("ｙａｍａｄａ  test");
         number.setText("M-0701");
         people.setSelection(2);
         check(!form.canStart(), "Unselected bags became zero");
@@ -67,13 +69,19 @@ public final class PickupFormRequestTest {
         guest.setText("");
         check(!form.canStart(), "Missing guest allowed");
         guest.setText("山田テスト");
+        for (String wrong : new String[]{"", "山田", "YAMADA 2", "YAMADA--TEST"}) {
+            romaji.setText(wrong);
+            field(form, "save", Button.class).performClick();
+            check(form.editing() && form.route() == null, "Saved a stay with the booking name spelled " + wrong);
+        }
+        romaji.setText("ｙａｍａｄａ  test");
         field(form, "save", Button.class).performClick();
         form.prepareArrival(requests::add);
         var sim = requests.get(0);
         String text = field(form, "status", TextView.class).getText().toString();
         check(sim.simulated() && sim.stay().route().phone().equals("+81555622111"), "Wrong simulation route");
         check(text.contains("富士山山中湖（ホテルマウント富士入口）") && text.contains("到着しました")
-                && text.contains("山田テスト") && text.contains("0、7、0、1") && text.contains("2名")
+                && text.contains("ローマ字でYAMADA TEST") && !text.contains("山田テスト") && text.contains("0、7、0、1") && text.contains("2名")
                 && text.contains("荷物はありません"), "Incorrect arrival notice");
         var booking = form.booking();
         var contact = new PickupContact(booking);
@@ -82,7 +90,7 @@ public final class PickupFormRequestTest {
         var original = sim.stay().route();
         var moved = new ArrivalRoute(original.id(), original.hotel(), original.phone(), "另一個站牌");
         check(contact.matches(booking) && !contact.matches(new PickupContact.Booking(
-                new Stay(moved, sim.stay().guest(), sim.stay().number(), sim.stay().people(), sim.stay().bags()), true))
+                new Stay(moved, sim.stay().guest(), sim.stay().romaji(), sim.stay().number(), sim.stay().people(), sim.stay().bags()), true))
                 && !contact.matches(new PickupContact.Booking(sim.stay(), false)), "Stale booking or mode matched");
         check(!contact.missingDisconnect() && contact.requestHangup() && contact.missingDisconnect(), "Bad hangup transitions");
         check(contact.message().contains(confirmed) && contact.message().contains("請查看電話畫面")
@@ -91,7 +99,7 @@ public final class PickupFormRequestTest {
                 "Late disconnect failed to clear only the phone warning");
         var simCall = new PickupContact(new PickupContact.Booking(sim.stay(), false));
         simCall.progress("等候接聽");
-        var wrongForm = new PickupContact.Booking(new Stay(moved, "Another", "R-1", 1, 0), true);
+        var wrongForm = new PickupContact.Booking(new Stay(moved, "Another", GuestRomaji.parse("ANOTHER"), "R-1", 1, 0), true);
         for (PickupContact.Booking formAfterRecreation : new PickupContact.Booking[]{wrongForm, null}) {
             var screen = PickupContact.Home.resolve(simCall, formAfterRecreation);
             check(screen instanceof PickupContact.Home.OnCall live && live.contact() == simCall
@@ -119,7 +127,9 @@ public final class PickupFormRequestTest {
         check(!form.canStart() && guest.getText().length()==0 && number.getText().length()==0
                 && bags.getSelectedItemPosition()==0 && people.getSelectedItemPosition()==0
                 && field(form, "status", TextView.class).getText().length()==0, "Previous stay leaked");
+        check(romaji.getText().length()==0, "Previous spelling leaked");
         guest.setText("架空花子");
+        romaji.setText("KAKU HANAKO");
         number.setText("Z-9902");
         people.setSelection(4);
         bags.setSelection(4);
@@ -130,8 +140,8 @@ public final class PickupFormRequestTest {
         var other = requests.get(1).stay();
         String otherText = field(form, "status", TextView.class).getText().toString();
         check(other.route().phone().equals("+886900000001") && otherText.contains("架空湖東口")
-                && otherText.contains("架空花子") && otherText.contains("9、9、0、2") && otherText.contains("4名")
-                && otherText.contains("3個") && !otherText.contains(sim.stay().guest())
+                && otherText.contains("KAKU HANAKO") && otherText.contains("9、9、0、2") && otherText.contains("4名")
+                && otherText.contains("3個") && !otherText.contains(sim.stay().romaji().text())
                 && !otherText.contains(sim.stay().route().stop()), "Wrong second arrival notice");
         String scopeA = CallReports.scope(sim.stay().route(), true);
         String scopeB = CallReports.scope(other.route(), true);
@@ -155,7 +165,9 @@ public final class PickupFormRequestTest {
         var manager = field(form, "managerPicker", Spinner.class);
         manager.setSelection(0);
         field(form, "edit", Button.class).performClick();
+        check(romaji.getText().toString().equals("YAMADA TEST"), "Editing lost the saved spelling");
         guest.setText("見本花子");
+        romaji.setText("MIHON HANAKO");
         number.setText("M-0702");
         people.setSelection(3);
         bags.setSelection(3);
@@ -164,7 +176,7 @@ public final class PickupFormRequestTest {
         form.prepareArrival(requests::add);
         activity.ui.remove(0).run();
         check(requests.size()==3 && !requests.get(2).simulated()
-                && requests.get(2).stay().opening().contains("見本花子") && requests.get(2).stay().opening().contains("3名")
+                && requests.get(2).stay().opening().contains("MIHON HANAKO") && requests.get(2).stay().opening().contains("3名")
                 && requests.get(2).stay().opening().contains("荷物は2個"), "Edited data or duplicate submit");
         manager.setSelection(1);
         check(form.managedRoute().equals(other.route()) && form.route().equals(sim.stay().route()), "Settings selection changed home");
@@ -194,6 +206,23 @@ public final class PickupFormRequestTest {
         StayBook.open(activity);
         check(migrated.equals(disk.getAll()), "Repeated upgrade modified surviving data");
         check(form.deleteManaged(sim.stay().route().id()) && form.route()==null && !form.canStart(), "Last stay was not deleted");
+        // A stay saved by the release before this one has no spelling. It stays, and cannot be called until edited.
+        disk.edit().putString("stays", new org.json.JSONArray().put(new JSONObject().put("id", "old").put("hotel", "舊旅館")
+                .put("phone", "+81555622111").put("stop", "舊站牌").put("guest", "舊名").put("number", "OLD-1")
+                .put("people", 2).put("bags", 1)).toString()).putString("selected", "old").commit();
+        StayBook.open(activity);
+        var upgraded = new PickupForm(activity, new LinearLayout(), new LinearLayout(), new LinearLayout(), () -> {});
+        check(upgraded.route() == null && !upgraded.canStart() && upgraded.message().contains("缺姓名拼音")
+                && new StayBook(disk).all().size() == 1, "An old stay without a spelling was dropped or could be called");
+        field(upgraded, "edit", Button.class).performClick();
+        check(field(upgraded, "bookingName", EditText.class).getText().toString().equals("舊名"), "Old stay did not open for editing");
+        field(upgraded, "romaji", EditText.class).setText("KYU MEI");
+        field(upgraded, "save", Button.class).performClick();
+        field(upgraded, "simulation", CheckBox.class).setChecked(true);
+        upgraded.prepareArrival(requests::add);
+        check(upgraded.route() != null && upgraded.route().id().equals("old")
+                && requests.get(requests.size()-1).stay().opening().contains("KYU MEI")
+                && new StayBook(disk).entries().size() == 1, "Edited old stay could not be called");
         System.out.println("Hotel Mt. Fuji arrival form passed.");
     }
 }

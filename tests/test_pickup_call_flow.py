@@ -153,7 +153,8 @@ class PickupCallTests(unittest.TestCase):
         javac, java = java_tool("javac"), java_tool("java")
         if not javac or not java or not kotlinc:
             self.skipTest("Java 17+ and the Kotlin compiler are required for the state types")
-        states = [MOBILE / name for name in ("AttemptState.kt", "LiveSession.kt", "ProbeWorker.kt", "LiveProgress.java")]
+        states = [MOBILE / name for name in ("AttemptState.kt", "LiveSession.kt", "ProbeWorker.kt", "LiveProgress.java",
+                                             "KeyPad.kt", "PickupCallFlow.kt", "PickupConversation.java", "GuestRomaji.java")]
         # Every legal path, with what each state reports along the way.
         legal = """
             @file:JvmName("StateChecks")
@@ -193,6 +194,24 @@ class PickupCallTests(unittest.TestCase):
                 check(agent.release().finish().code == LiveProgress.FINISHED)
                 check(agent.fail().code == LiveProgress.AUDIO_FAILED && agent.release().fail().code == LiveProgress.AUDIO_FAILED)
                 check(LiveStage.Agent(agent.fail()).code == LiveProgress.AGENT)
+                // Keys are pressed one at a time in a connected call, and every request gets one answer.
+                val line = PickupCallFlow.State.Ready.dial().connect()
+                val keys = DialKeys.parse("\uFF11#")!!
+                check(keys.text == "1#" && DialKeys.parse("12345") == null && DialKeys.parse("1a") == null
+                        && DialKeys.parse("") == null && DialKeys.parse(null) == null)
+                val answers = mutableListOf<String>()
+                val first: KeyPad.Pressing = KeyPad.Idle.press(line, keys) { answers.add(it) }
+                val second = first.next() as KeyPad.Pressing
+                check(first.key == '1' && second.key == '#' && answers.isEmpty())
+                val idle: KeyPad.Open = second.next()
+                check(idle === KeyPad.Idle && answers == listOf(KeyOutcome.pressed(keys)))
+                val cut: KeyPad.Closed = KeyPad.Idle.press(line, keys) { answers.add(it) }.next().close()
+                check(answers.last() == KeyOutcome.stopped(1, keys))
+                val shut: KeyPad.Closed = KeyPad.Idle.close()
+                check(GuestRomaji.parse(" wei  shih-cheng ")!!.text() == "WEI SHIH-CHENG"
+                        && GuestRomaji.parse("\uFF33ATO")!!.text() == "SATO" && GuestRomaji.parse("O\u2019HARA")!!.text() == "O'HARA"
+                        && GuestRomaji.parse("魏士政") == null && GuestRomaji.parse("A  -B") == null
+                        && GuestRomaji.parse("  ") == null && GuestRomaji.parse("A".repeat(61)) == null)
                 println("ok")
             }
         """
@@ -240,8 +259,23 @@ class PickupCallTests(unittest.TestCase):
             "LiveStage.Agent(LiveStage.Idle).fail().fail()",
             "LiveStage.Finished(LiveStage.Agent(LiveStage.Idle))",
             "LiveStage.Failed(LiveStage.Idle)",
+            "KeyPad.Idle.press(PickupCallFlow.State.Ready, k) {}",
+            "KeyPad.Idle.press(PickupCallFlow.State.Ready.dial(), k) {}",
+            "KeyPad.Idle.press(PickupCallFlow.State.Ready.dial().ring(), k) {}",
+            "KeyPad.Idle.press(line.hangUp(), k) {}",
+            "KeyPad.Idle.press(line, \"1\") {}",
+            "KeyPad.Idle.press(line, k) {}.press(line, k) {}",
+            "KeyPad.Idle.close().press(line, k) {}",
+            "KeyPad.Idle.close().close()",
+            "KeyPad.Idle.press(line, k) {}.close().next()",
+            "KeyPad.Pressing(KeyPad.Idle.close(), line, k) {}",
+            "KeyPad.Pressing(line, k, {}, 1)",
+            "KeyPad.Closed(KeyPad.Idle.close())",
+            "DialKeys(\"1\")",
+            "GuestRomaji(\"SATO\")",
         ]
         with tempfile.TemporaryDirectory() as output:
+            states.append(debug_config(output))
             probe = Path(output) / "StateChecks.kt"
             probe.write_text(legal, encoding="utf-8")
             path = compile_mixed(javac, kotlinc, stdlib, output, [probe, *states])
@@ -250,7 +284,9 @@ class PickupCallTests(unittest.TestCase):
             self.assertEqual(ran.returncode, 0, ran.stderr)
             self.assertEqual(ran.stdout.strip(), "ok")
             rejected_lines(self, kotlinc, output, states, "package dev.pixelprobe.mobile\nfun illegal() {\n"
-                           "val d = StopDeadline.arm({ _, _ -> }, Runnable {})\n", illegal)
+                           "val d = StopDeadline.arm({ _, _ -> }, Runnable {})\n"
+                           "val line = PickupCallFlow.State.Ready.dial().connect()\n"
+                           "val k = DialKeys.parse(\"1\")!!\n", illegal)
 
     def test_duplex_audio_carrier_and_report(self):
         javac, java = java_tool("javac"), java_tool("java")
@@ -269,18 +305,18 @@ class PickupCallTests(unittest.TestCase):
         if not platform or any(jar is None for jar in dependencies):
             self.skipTest("Android SDK 36 and cached JVM JSON, WebSocket and SLF4J libraries are required")
         sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
-                   ROOT / "tests/mobile/FuzzRegressionTest.java",
+                   ROOT / "tests/mobile/FuzzRegressionTest.java", ROOT / "tests/mobile/PhoneKeysTest.java",
                    *[MOBILE / (name + ".java") for name in (
                        "HotelReplyNotes", "WholeCharacters", "LiveDialogue", "OpenAiApi", "PickupConversation",
                        "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
-                       "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
+                       "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "SavedStay", "GuestRomaji", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
                    *[MOBILE / (name + ".kt") for name in (
-                       "PickupCallFlow", "PickupCalls", "AttemptState", "LiveSocket", "LiveSession")],
+                       "PickupCallFlow", "PickupCalls", "AttemptState", "LiveSocket", "LiveSession", "KeyPad", "KeyCall")],
                    *sorted(MOBILE.parent.glob("*.java"))]
         with tempfile.TemporaryDirectory() as output:
             sources += [debug_config(output), ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]
             classpath = compile_mixed(javac, kotlinc, stdlib, output, sources, [*dependencies, platform])
-            for test in ("LateCaptionTest", "FuzzRegressionTest", "CarrierHandoffTest", "PickupFormRequestTest"):
+            for test in ("LateCaptionTest", "FuzzRegressionTest", "PhoneKeysTest", "CarrierHandoffTest", "PickupFormRequestTest"):
                 subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath, f"dev.pixelprobe.mobile.{test}"], cwd=ROOT, check=True)
             fixture = os.environ.get("MUKAE_INTERRUPT_REPLAY")
             if fixture:

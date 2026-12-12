@@ -40,7 +40,8 @@ public final class DialogueTimingReplay {
         if (cue < 0 || packets.isEmpty() || voiced.isEmpty()) throw new AssertionError("Missing replay evidence");
 
         // No connect(), DNS, external host or key. Consume the library's real outgoing frame queue.
-        var live = new LiveDialogue(new OpenAiApi(new android.content.Context()), "offline", "架空旅館");
+        var live = new LiveDialogue(new OpenAiApi(new android.content.Context()), "offline", "架空旅館",
+                (keys, done) -> done.accept(KeyOutcome.NOT_CONNECTED));
         var sf = LiveDialogue.class.getDeclaredField("socket");
         sf.setAccessible(true);
         var socket = (LiveSocket) sf.get(live);

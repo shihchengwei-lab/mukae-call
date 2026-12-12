@@ -106,6 +106,13 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
         send(JSONObject().put("type", "session.input_audio.append").put("audio", encoded).toString())
     }
 
+    /** Sends one client event. Only a live session takes one. */
+    @Throws(IOException::class)
+    fun sendEvent(event: JSONObject) {
+        requireReady()
+        send(event.toString())
+    }
+
     fun ready(): Boolean = session.get() is LiveSession.Live && isOpen
 
     fun failure(): String? = (session.get() as? LiveSession.Failed)?.reason

@@ -52,7 +52,10 @@ def phone_stubs(directory):
         "android.telecom.Call": """
             public static final int STATE_DIALING=1,STATE_ACTIVE=4,STATE_HOLDING=3,STATE_DISCONNECTED=7,STATE_DISCONNECTING=10;
             public int hangups; public final Details details=new Details();
+            public final StringBuilder tones=new StringBuilder(); public Character sounding;
             public void disconnect(){hangups++;} public Details getDetails(){return details;}
+            public void playDtmfTone(char key){if(sounding!=null)throw new IllegalStateException("two tones");sounding=key;tones.append(key);}
+            public void stopDtmfTone(){sounding=null;}
             public static class Details {
                 public static final int DIRECTION_OUTGOING=2;
                 public android.os.Bundle marker;public android.net.Uri address;public PhoneAccountHandle sim;public int state;
@@ -82,7 +85,8 @@ def phone_stubs(directory):
             int liveProgress() throws android.os.RemoteException {onPoll.run();return progress;}
             void stop() throws android.os.RemoteException {}
         """,
-        "dev.pixelprobe.mobile.ILiveResult": 'public abstract void deliver(String text) throws android.os.RemoteException; public abstract static class Stub extends ILiveResult {}',
+        "dev.pixelprobe.mobile.ILiveResult": 'public abstract void deliver(String text) throws android.os.RemoteException; public abstract void pressKeys(String keys, IKeysPressed done) throws android.os.RemoteException; public abstract static class Stub extends ILiveResult {}',
+        "dev.pixelprobe.mobile.IKeysPressed": 'public abstract void pressed(String outcome) throws android.os.RemoteException; public abstract static class Stub extends IKeysPressed {}',
     }
     paths = []
     for name, body in sources.items():
@@ -90,7 +94,7 @@ def phone_stubs(directory):
         declaration = "public class " + simple
         if simple == "IBinder": declaration = "public interface IBinder"
         if simple == "Binder": declaration += " implements IBinder"
-        if simple == "ILiveResult": declaration = "public abstract class ILiveResult"
+        if simple in ("ILiveResult", "IKeysPressed"): declaration = "public abstract class " + simple
         path = Path(directory, *package.split("."), simple + ".java")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"package {package};\n{declaration} {{\n{body or ''}\n}}", encoding="utf-8")

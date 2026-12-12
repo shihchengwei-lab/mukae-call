@@ -53,7 +53,7 @@ public final class StayAcceptance extends Instrumentation {
                         field("旅館名稱");
                         click("儲存行程");
                         if (!lineStarting("請填旅館名稱").equals("請填旅館名稱")) throw new AssertionError("Missing field prompt");
-                        for (String error : new String[]{"請填日本電話","請填日文站牌","請填訂房姓名","請填訂房編號","請選人數","請選件數，沒有就選 0 件"})
+                        for (String error : new String[]{"請填日本電話","請填日文站牌","請填訂房姓名","請填姓名拼音（護照上的英文拼法）","請填訂房編號","請選人數","請選件數，沒有就選 0 件"})
                             if (!error.equals(lineStarting(error))) throw new AssertionError("Missing " + error);
                         if (!field("旅館名稱").hasFocus()) throw new AssertionError("First missing field not focused");
                         click("返回首頁");
@@ -362,7 +362,7 @@ public final class StayAcceptance extends Instrumentation {
         return result;
     }
     private void booking(String guest, String number, int people, int bags) {
-        input("訂房姓名", guest); input("訂房編號", number);
+        input("訂房姓名", guest); input("姓名拼音", "TEST GUEST"); input("訂房編號", number);
         var counts = visibleSpinners();
         counts.get(0).setSelection(people); counts.get(1).setSelection(bags+1);
     }

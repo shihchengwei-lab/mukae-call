@@ -20,7 +20,7 @@ public final class CarrierHandoffTest {
                 return type.cast(type == TelecomManager.class ? telecom : new RoleManager());
             }
         }, Runnable::run, Runnable::run, Runnable::run);
-        var stay = new Stay(new ArrivalRoute("demo", "Demo", "+886900000001", "テスト駅"), "Sample", "5284", 2, 0);
+        var stay = new Stay(new ArrivalRoute("demo", "Demo", "+886900000001", "テスト駅"), "Sample", GuestRomaji.parse("SAMPLE"), "5284", 2, 0);
         var request = new PickupForm.Live(stay, "sk-" + "x".repeat(24));
         calls.start(request);
         telecom.occupied = true;
@@ -187,6 +187,51 @@ public final class CarrierHandoffTest {
         check(stuck.busy(), "Attempt ended while the service was still finishing");
         Handler.fire(StopDeadline.STOP_LIMIT_MS);
         check(!stuck.busy() && hung.report().startsWith("待確認"), "A service that never finished kept the app in the call");
+
+        // Keys asked for by the agent sound one at a time, only in the connected call.
+        Handler.timers.clear();
+        var keyed = new PickupCalls(new Context() {
+            @Override public <T> T getSystemService(Class<T> type) {
+                return type.cast(type == TelecomManager.class ? telecom : new RoleManager());
+            }
+        }, Runnable::run, Runnable::run, Runnable::run);
+        keyed.start(request);
+        Shizuku.connection.onServiceConnected(null, null);
+        Call menu = new Call();
+        menu.details.address = telecom.address;
+        menu.details.sim = telecom.sim;
+        menu.details.marker = telecom.marker;
+        menu.details.state = Call.STATE_ACTIVE;
+        keyed.telecomEvent(menu, false, false);
+        var outcomes = new java.util.ArrayList<String>();
+        var answers = new IKeysPressed.Stub() {
+            @Override public void pressed(String outcome) { outcomes.add(outcome); }
+        };
+        var service = IProbe.audio.result;
+        service.pressKeys("1#", answers);
+        check(menu.sounding != null && menu.sounding == '1' && outcomes.isEmpty(), "First key did not sound");
+        service.pressKeys("2", answers);
+        check(outcomes.equals(java.util.List.of(KeyOutcome.BUSY)), "A second request started while keys were sounding");
+        Handler.fire(KeyPad.TONE_MS);
+        check(menu.sounding == null, "Key kept sounding past its length");
+        Handler.fire(KeyPad.GAP_MS);
+        check(menu.sounding != null && menu.sounding == '#', "Second key did not follow the gap");
+        Handler.fire(KeyPad.TONE_MS);
+        Handler.fire(KeyPad.GAP_MS);
+        check(menu.tones.toString().equals("1#") && menu.sounding == null
+                && outcomes.get(1).equals("Pressed 1#."), "Keys were not reported pressed: " + outcomes);
+        service.pressKeys("1234-5678", answers);
+        service.pressKeys("１", answers);
+        check(outcomes.get(2).equals(KeyOutcome.REFUSED) && menu.sounding != null && menu.sounding == '1',
+                "Card-length input was pressed or a full-width digit was refused");
+        menu.details.state = Call.STATE_DISCONNECTING;
+        keyed.telecomEvent(menu, false, false);
+        check(menu.sounding == null && outcomes.get(3).startsWith("Stopped after 0 of 1"), "Hangup left a key sounding");
+        service.pressKeys("1", answers);
+        Handler.fire(KeyPad.TONE_MS);
+        Handler.fire(KeyPad.GAP_MS);
+        check(outcomes.get(4).equals(KeyOutcome.NOT_CONNECTED) && menu.tones.toString().equals("1#1"),
+                "A key was pressed after the call ended");
         System.out.println("Offline SIM handoff passed");
     }
 }

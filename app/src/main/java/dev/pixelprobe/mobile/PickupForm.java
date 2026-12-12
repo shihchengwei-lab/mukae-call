@@ -50,7 +50,7 @@ final class PickupForm {
     // The saved choice configures the next request. An existing call owns its own booking and mode.
     private final android.content.SharedPreferences callSettings;
     private final CheckBox simulation;
-    private final EditText bookingName, bookingNumber;
+    private final EditText bookingName, romaji, bookingNumber;
     private final TextView callHeading;
     private final LinearLayout editor;
     private final java.util.Map<View, TextView> fieldErrors = new java.util.LinkedHashMap<>();
@@ -60,7 +60,8 @@ final class PickupForm {
     private final EditText hotel, phone, stop;
     private final Button add, edit, example, save, cancel;
     private StayBook book;
-    private Stay selected, managed;
+    private Stay selected;
+    private SavedStay managed;
     private String editingId;
     private boolean binding;
     private final TextView status;
@@ -91,6 +92,9 @@ final class PickupForm {
         example = button(editor, "帶入 Hotel Mt. Fuji 範例", this::fillExample);
         section("訂房資料");
         bookingName = entry("訂房姓名", 80, InputType.TYPE_CLASS_TEXT);
+        // The agent says the booking name in Latin letters, as the hotel has it on file.
+        romaji = entry("姓名拼音", GuestRomaji.LIMIT, InputType.TYPE_CLASS_TEXT);
+        romaji.setHint("護照上的英文拼法，例：WEI SHIHCHENG");
         bookingNumber = entry("訂房編號", 80, InputType.TYPE_CLASS_TEXT);
         partySize = quantity("人數", 1, " 人");
         luggage = quantity("行李件數", 0, " 件");
@@ -129,12 +133,14 @@ final class PickupForm {
         managerPicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (binding || editing() || position != managerPicker.getSelectedItemPosition()) return;
-                managed = (Stay) managerPicker.getSelectedItem();
+                managed = (SavedStay) managerPicker.getSelectedItem();
                 refresh();
             }
             public void onNothingSelected(AdapterView<?> parent) {}
         });
         loadSelection();
+        if (book != null && book.missingRomaji() > 0)
+            status.setText("有 " + book.missingRomaji() + " 筆行程缺姓名拼音，請到設定編輯補上後才能撥號。");
         simulation.setOnCheckedChangeListener((view, checked) -> {
             callSettings.edit().putBoolean("simulation", checked).apply();
             status.setText("");
@@ -187,10 +193,11 @@ final class PickupForm {
     }
 
     private void loadSelection() { loadSelection(null); }
-    private void loadSelection(Stay focus) {
+    private void loadSelection(SavedStay focus) {
         if (book == null) return;
         binding = true;
         var entries = book.entries();
+        var saved = book.all();
         routePicker.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, entries));
         selected = null;
         if (!entries.isEmpty()) {
@@ -198,10 +205,10 @@ final class PickupForm {
             routePicker.setSelection(index);
             selected = entries.get(index);
         }
-        int index = entries.indexOf(focus);
-        if (index < 0) index = book.selected();
-        managerPicker.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, entries));
-        managed = entries.isEmpty() ? null : entries.get(index);
+        int index = saved.indexOf(focus);
+        if (index < 0) index = selected == null ? 0 : saved.indexOf(selected);
+        managerPicker.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, saved));
+        managed = saved.isEmpty() ? null : saved.get(index);
         if (managed != null) managerPicker.setSelection(index);
         binding = false;
     }
@@ -210,7 +217,7 @@ final class PickupForm {
         if (enabled && !preparing && book != null && !editing()) beginEdit(null);
     }
 
-    private void beginEdit(Stay stay) {
+    private void beginEdit(SavedStay stay) {
         showFieldErrors = false;
         for (TextView note : fieldErrors.values()) note.setVisibility(View.GONE);
         editingId = stay == null ? java.util.UUID.randomUUID().toString() : stay.route().id();
@@ -218,6 +225,7 @@ final class PickupForm {
         phone.setText(stay == null ? "" : stay.route().phone());
         stop.setText(stay == null ? "" : stay.route().stop());
         bookingName.setText(stay == null ? "" : stay.guest());
+        romaji.setText(stay instanceof Stay ready ? ready.romaji().text() : "");
         bookingNumber.setText(stay == null ? "" : stay.number());
         partySize.setSelection(stay == null ? 0 : stay.people());
         luggage.setSelection(stay == null ? 0 : stay.bags()+1);
@@ -242,7 +250,7 @@ final class PickupForm {
         String destination = normalizedPhone();
         try {
             var route = new ArrivalRoute(editingId, value(hotel), destination, value(stop));
-            var stay = new Stay(route, value(bookingName), value(bookingNumber),
+            var stay = new Stay(route, value(bookingName), GuestRomaji.parse(value(romaji)), value(bookingNumber),
                     partySize.getSelectedItemPosition(), luggage.getSelectedItemPosition()-1);
             if (!book.save(stay)) { status.setText("行程未儲存，請重試。"); return; }
             editingId = null;
@@ -311,6 +319,8 @@ final class PickupForm {
                     : value(phone).isBlank() ? "請填日本電話" : "請核對日本電話格式";
         if (field == stop && value(stop).isBlank()) return "請填日文站牌";
         if (field == bookingName && value(bookingName).isBlank()) return "請填訂房姓名";
+        if (field == romaji && GuestRomaji.parse(value(romaji)) == null)
+            return value(romaji).isBlank() ? "請填姓名拼音（護照上的英文拼法）" : "拼音只能用英文字母，字和字之間可用空格、連字號或撇號";
         if (field == bookingNumber && PickupConversation.bookingNumberLine(value(bookingNumber)).isEmpty())
             return value(bookingNumber).isBlank() ? "請填訂房編號" : "請核對訂房編號格式";
         if (field == partySize && partySize.getSelectedItemPosition() <= 0) return "請選人數";
@@ -387,7 +397,7 @@ final class PickupForm {
         boolean edit = enabled && !preparing;
         boolean editing = editingId != null;
         editor.setVisibility(editing ? View.VISIBLE : View.GONE);
-        for (View field : new View[]{example, hotel, phone, stop, bookingName, bookingNumber, partySize, luggage, save, cancel}) {
+        for (View field : new View[]{example, hotel, phone, stop, bookingName, romaji, bookingNumber, partySize, luggage, save, cancel}) {
             field.setVisibility(editing ? View.VISIBLE : View.GONE);
             field.setEnabled(edit);
         }
@@ -401,7 +411,8 @@ final class PickupForm {
         managerPicker.setEnabled(edit);
         routeDetails.setVisibility(editing || managed == null ? View.GONE : View.VISIBLE);
         if (!editing && managed != null) routeDetails.setText(managed.route().hotel() + "  " + managed.route().phone()
-                + "\n指定接送點：" + managed.route().stop() + "\n" + managed.guest() + " · " + managed.number()
+                + "\n指定接送點：" + managed.route().stop() + "\n" + managed.guest()
+                + (managed instanceof Stay ready ? "（" + ready.romaji() + "）" : "（缺姓名拼音，請編輯補上）") + " · " + managed.number()
                 + " · " + managed.people() + " 人 · 行李 " + managed.bags() + " 件");
         callHeading.setVisibility(editing ? View.GONE : View.VISIBLE);
         simulation.setVisibility(editing ? View.GONE : View.VISIBLE);

@@ -27,7 +27,8 @@ public final class LateCaptionTest {
                 throw new AssertionError("Unexpected outbound request " + requests.get() + " to " + url.getPath());
             }
         } : null);
-        var live = new LiveDialogue(new OpenAiApi(new android.content.Context()), "offline", "架空旅館");
+        var live = new LiveDialogue(new OpenAiApi(new android.content.Context()), "offline", "架空旅館",
+                (keys, done) -> done.accept(KeyOutcome.NOT_CONNECTED));
         var socket = (LiveSocket) field(live, "socket");
         var output = (LivePlayback) field(live, "output");
         byte[] voice = new byte[320];

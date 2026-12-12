@@ -2,6 +2,7 @@ package dev.pixelprobe.mobile;
 
 import android.content.Context;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -30,8 +31,27 @@ final class OpenAiApi {
                 .put("instructions", instructions)
                 .put("audio", new JSONObject()
                         .put("format", new JSONObject().put("type", "audio/pcmu").put("rate", 8000))
-                        .put("output", new JSONObject().put("voice", "marin")));
+                        .put("output", new JSONObject().put("voice", "marin")))
+                .put("delegation", keyDelegation());
         return new JSONObject().put("type", "session.start").put("session", session);
+    }
+
+    /**
+     * GPT-Live hands tool work to a Responses backend. Its only tool presses keys on the phone,
+     * for a hotel's automated menu. The function call and its answer are read in {@link KeyCall}.
+     */
+    private JSONObject keyDelegation() throws JSONException {
+        var keys = new JSONObject().put("type", "string").put("description",
+                "Only the keys the voice menu asked for: 0-9, * or #, at most " + DialKeys.MAX_KEYS + ".");
+        var tool = new JSONObject().put("type", "function").put("name", KeyCall.TOOL)
+                .put("description", "Press keys on the phone during the call, when the hotel's automated voice menu asks for them.")
+                .put("parameters", new JSONObject().put("type", "object")
+                        .put("properties", new JSONObject().put("keys", keys))
+                        .put("required", new JSONArray().put("keys")).put("additionalProperties", false));
+        var backend = new JSONObject().put("model", config.getString("delegation_model"))
+                .put("instructions", "Press only the keys the hotel's voice menu asked for. Never enter booking, card or other numbers.")
+                .put("tools", new JSONArray().put(tool)).put("tool_choice", "auto").put("parallel_tool_calls", false);
+        return new JSONObject().put("type", "responses").put("responses", backend);
     }
 
     private static String read(InputStream in) throws IOException {

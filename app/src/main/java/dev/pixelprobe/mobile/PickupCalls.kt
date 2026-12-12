@@ -64,7 +64,7 @@ internal class PickupCalls(
     private val owner: IBinder = Binder()
     private val serviceArgs = Shizuku.UserServiceArgs(
             ComponentName("dev.pixelprobe.mobile", ProbeUserService::class.java.name))
-            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(17)
+            .tag("pickup-call").processNameSuffix("pickup_call").daemon(false).version(18)
     private var current: Attempt? = null
 
     private var contact: PickupContact? = null
@@ -211,6 +211,9 @@ internal class PickupCalls(
             private set
         private var progress = LiveProgress.IDLE
 
+        /** The keys the agent asked for. Only a connected call opens it; the end of the call closes it. */
+        private var keypad: KeyPad = KeyPad.Idle
+
         fun prepare() {
             status("正在連接通話音訊…")
             try {
@@ -352,6 +355,7 @@ internal class PickupCalls(
         }
 
         fun requestHangup() {
+            closeKeypad()
             val call = call
             if (call == null || !contact.requestHangup()) return
             notifyObservers()
@@ -370,6 +374,7 @@ internal class PickupCalls(
         }
 
         fun disconnected() {
+            closeKeypad()
             if (!contact.disconnected()) return
             flow.ended(id)
             finishWhenSettled()
@@ -377,6 +382,7 @@ internal class PickupCalls(
 
         private fun agentEnded(pending: String, terminateCall: Boolean = true) {
             val running = agent as? AgentState.Running ?: return
+            closeKeypad()
             val ending = running.end()
             agent = ending
             if (terminateCall && contact.end() != PickupContact.End.DISCONNECTED
@@ -440,7 +446,88 @@ internal class PickupCalls(
             return outcome
         }
 
+        /** Starts pressing [keys] when the hotel has answered, the call is live and nothing else is being pressed. */
+        fun pressKeys(keys: DialKeys, reply: (String) -> Unit) {
+            when (val pad = keypad) {
+                is KeyPad.Idle -> {
+                    val line = flow.state() as? PickupCallFlow.State.Connected
+                    val call = call
+                    if (current !== this || line == null || call == null || !live(call) || agent !is AgentState.Active
+                            || contact.end() != PickupContact.End.OPEN) reply(KeyOutcome.NOT_CONNECTED)
+                    else {
+                        keypad = pad.press(line, keys, reply)
+                        tone()
+                    }
+                }
+                is KeyPad.Pressing -> reply(KeyOutcome.BUSY)
+                is KeyPad.Closed -> reply(KeyOutcome.NOT_CONNECTED)
+            }
+        }
+
+        /** Sounds the current key, then after a gap moves to the next one, while the same connection lasts. */
+        private fun tone() {
+            val pressing = keypad as? KeyPad.Pressing ?: return
+            val call = call
+            if (current !== this || flow.state() !== pressing.line || call == null || !live(call)) {
+                closeKeypad()
+                return
+            }
+            try {
+                call.playDtmfTone(pressing.key)
+            } catch (failure: RuntimeException) {
+                closeKeypad()
+                return
+            }
+            handler.postDelayed({
+                if (keypad !== pressing) return@postDelayed
+                try {
+                    call.stopDtmfTone()
+                } catch (failure: RuntimeException) {
+                    closeKeypad()
+                    return@postDelayed
+                }
+                handler.postDelayed({
+                    if (keypad !== pressing) return@postDelayed
+                    keypad = pressing.next()
+                    tone()
+                }, KeyPad.GAP_MS)
+            }, KeyPad.TONE_MS)
+        }
+
+        private fun live(call: Call): Boolean = try {
+            call.details.state == Call.STATE_ACTIVE
+        } catch (failure: RuntimeException) {
+            false
+        }
+
+        private fun closeKeypad() {
+            val pad = keypad as? KeyPad.Open ?: return
+            if (pad is KeyPad.Pressing) try {
+                call?.stopDtmfTone()
+            } catch (ignored: RuntimeException) {
+                // The call is going away; the tone goes with it.
+            }
+            keypad = pad.close()
+        }
+
         private inner class ResultDelivery : ILiveResult.Stub() {
+            override fun pressKeys(keys: String?, done: IKeysPressed?) {
+                if (Binder.getCallingUid() != 2000) throw SecurityException("Invalid key sender")
+                if (done == null) return
+                val reply: (String) -> Unit = { outcome ->
+                    try {
+                        done.pressed(outcome)
+                    } catch (lost: RemoteException) {
+                        // The audio service is gone, and its call with it.
+                    } catch (lost: RuntimeException) {
+                        // Same.
+                    }
+                }
+                val parsed = DialKeys.parse(keys)
+                if (parsed == null) reply(KeyOutcome.REFUSED)
+                else handler.post { pressKeys(parsed, reply) }
+            }
+
             override fun deliver(text: String?) {
                 if (Binder.getCallingUid() != 2000) throw SecurityException("Invalid result sender")
                 when (save(text)) {
@@ -462,6 +549,7 @@ internal class PickupCalls(
 
         private fun release(finalStatus: String) {
             if (current !== this) return
+            closeKeypad()
             current = null
             unbindAudio()
             status(finalStatus)

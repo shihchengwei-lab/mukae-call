@@ -10,6 +10,7 @@ import dev.pixelprobe.ProbeOptions
 import dev.pixelprobe.ProbeSession
 import dev.pixelprobe.mobile.PickupConversation.PendingReason
 import java.io.IOException
+import java.util.function.Consumer
 
 class ProbeUserService(private val context: Context) : IProbe.Stub() {
     companion object {
@@ -75,7 +76,9 @@ class ProbeUserService(private val context: Context) : IProbe.Stub() {
         var audio: LiveStage = agent
         var exit = 1
         try {
-            LiveDialogue(OpenAiApi(context), apiKey, arrivalNotice).use { voice ->
+            LiveDialogue(OpenAiApi(context), apiKey, arrivalNotice) { keys, done ->
+                delivery.pressKeys(keys, KeysAnswer(done))
+            }.use { voice ->
                 val end = ProbeSession.executeLive(context, { worker.cancelled }, this::recordEvent, voice)
                 exit = if (end == ProbeSession.LiveEnd.CANCELLED || end == ProbeSession.LiveEnd.CALL_MODE_LOST) 0 else 1
                 audio = if (exit == 0) agent.release() else agent.fail()
@@ -96,6 +99,14 @@ class ProbeUserService(private val context: Context) : IProbe.Stub() {
             is LiveStage.Failed, is LiveStage.Idle, is LiveStage.Finished -> last
         }
         return exit
+    }
+
+    /** The phone's answer to one key request. Only the app may give it. */
+    private inner class KeysAnswer(private val done: Consumer<String>) : IKeysPressed.Stub() {
+        override fun pressed(outcome: String?) {
+            if (Binder.getCallingUid() != appUid) throw SecurityException("Invalid caller")
+            done.accept(outcome ?: KeyOutcome.NO_PHONE)
+        }
     }
 
     @Throws(IOException::class)
