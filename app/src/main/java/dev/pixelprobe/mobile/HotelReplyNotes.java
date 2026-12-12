@@ -6,8 +6,10 @@ final class HotelReplyNotes {
     private final StringBuilder text = new StringBuilder();
 
     void caption(String delta) {
-        int room = LIMIT - text.length();
-        text.append(delta, 0, Math.min(room, delta.length()));
+        int end = Math.min(LIMIT - text.length(), delta.length());
+        // Do not keep half of a character that needs two UTF-16 units, such as an emoji.
+        if (end > 0 && end < delta.length() && Character.isHighSurrogate(delta.charAt(end - 1))) end--;
+        text.append(delta, 0, end);
     }
 
     String pendingReport() {

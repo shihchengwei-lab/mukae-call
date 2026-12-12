@@ -53,6 +53,10 @@ internal abstract class LiveSocket(private val model: String, key: String, priva
             }
         } catch (error: Exception) {
             fail(if (error is IOException) error.message else "Invalid GPT-Live response")
+        } catch (tooDeep: StackOverflowError) {
+            // Android's org.json parses nesting by recursion. An Error here would end the
+            // socket's read thread without onClose or onError, so the call would go on with a silent AI.
+            fail("Invalid GPT-Live response")
         }
     }
 

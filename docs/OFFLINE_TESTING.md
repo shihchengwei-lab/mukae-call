@@ -12,7 +12,7 @@
 
 ### 正式通話的插話重播
 
-SIM 通話使用 `LiveDialogue`，共用傳輸在 `LiveSocket`。`LateCaptionTest` 重播道謝音訊後的更正，`CarrierHandoffTest` 核對音訊結束與電話斷線的先後。
+SIM 通話使用 `LiveDialogue`，共用傳輸在 `LiveSocket`。`LateCaptionTest` 重播道謝音訊後的更正，`CarrierHandoffTest` 核對音訊結束與電話斷線的先後。`FuzzRegressionTest` 保留模糊測試找到的兩個問題：極深巢狀的 JSON 訊息不可讓 `LiveSocket` 的讀取執行緒無聲結束，4000 字的字幕上限不可切開表情符號這類占兩個 UTF-16 單位的字；它也以固定種子對 `LiveSocket.onMessage` 送 2000 組亂造訊息，確認例外不外洩、第一個失敗原因不被改寫。注意：手機上用的是 Android 內建的 org.json，離線測試用的是 org.json 20251224，兩者對格式錯誤的訊息處理不同（例如把數字當字串讀），所以 JSON 解析的行為仍要在實機上確認。
 
 選用的 `DialogueTimingReplay` 使用先前保存的合成櫃檯 PCM、實際播放樣本與收包時間紀錄。在 PowerShell 將 `$env:MUKAE_INTERRUPT_REPLAY` 設為錄音檔共用路徑前綴（例如專案下的 `.local-state/native-turns/native-exact`），再執行上方離線測試。前綴後應有 `-in.pcm`、`-out.pcm` 和 `.txt`。測試逐框核對正式 WebSocket 送出佇列中的音訊，依原紀錄的有聲位置重建模型封包，無聲框補零，再以模擬播放端每 20 ms 消耗一框。
 

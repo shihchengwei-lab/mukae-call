@@ -251,6 +251,7 @@ class PickupCallTests(unittest.TestCase):
         if not platform or any(jar is None for jar in dependencies):
             self.skipTest("Android SDK 36 and cached JVM JSON, WebSocket and SLF4J libraries are required")
         sources = [ROOT / "tests/mobile/DialogueTimingReplay.java", ROOT / "tests/mobile/LateCaptionTest.java",
+                   ROOT / "tests/mobile/FuzzRegressionTest.java",
                    *[MOBILE / (name + ".java") for name in (
                        "HotelReplyNotes", "LiveDialogue", "OpenAiApi", "PickupConversation",
                        "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
@@ -261,7 +262,7 @@ class PickupCallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             sources += [debug_config(output), ROOT / "tests/mobile/PickupFormRequestTest.java", ROOT / "tests/mobile/CarrierHandoffTest.java", *form_stubs(output), *phone_stubs(output)]
             classpath = compile_mixed(javac, kotlinc, stdlib, output, sources, [*dependencies, platform])
-            for test in ("LateCaptionTest", "CarrierHandoffTest", "PickupFormRequestTest"):
+            for test in ("LateCaptionTest", "FuzzRegressionTest", "CarrierHandoffTest", "PickupFormRequestTest"):
                 subprocess.run([java, "-Dfile.encoding=UTF-8", "-cp", classpath, f"dev.pixelprobe.mobile.{test}"], cwd=ROOT, check=True)
             fixture = os.environ.get("MUKAE_INTERRUPT_REPLAY")
             if fixture:
