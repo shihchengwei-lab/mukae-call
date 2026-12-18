@@ -47,6 +47,10 @@ final class PickupForm {
     private final Runnable changed;
 
     private final EditText key;
+    private final RememberedKey rememberedKey;
+    private final Button remember, forget;
+    private final TextView keyStatus;
+    private String loadedKey = "";
     // The saved choice configures the next request. An existing call owns its own booking and mode.
     private final android.content.SharedPreferences callSettings;
     private final CheckBox simulation;
@@ -110,8 +114,13 @@ final class PickupForm {
         callSettings = activity.getSharedPreferences("pickup_call_settings", Activity.MODE_PRIVATE);
         simulation.setChecked(simulated());
         advanced.addView(simulation);
-        key = input(advanced, "OpenAI 測試金鑰", 300, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key = input(advanced, "OpenAI API 金鑰", 300, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        rememberedKey = new RememberedKey(activity);
+        remember = button(advanced, "記住金鑰", this::rememberKey);
+        forget = button(advanced, "移除已記住的金鑰", this::forgetKey);
+        keyStatus = new TextView(activity);
+        advanced.addView(keyStatus);
         try { api = new OpenAiApi(activity); }
         catch (Exception unavailable) { status.setText("無法讀取語音設定，仍可使用模擬。"); }
         try { book = StayBook.open(activity); }
@@ -379,6 +388,48 @@ final class PickupForm {
     boolean simulated() { return callSettings.getBoolean("simulation", true); }
     String apiKey() { return value(key); }
 
+    void restoreRememberedKey() {
+        try {
+            String saved = rememberedKey.load();
+            if (!saved.isEmpty() && !validKey(saved)) throw new IllegalArgumentException("Invalid saved key");
+            if (!saved.equals(loadedKey)) {
+                boolean showSaved = apiKey().isEmpty() || apiKey().equals(loadedKey);
+                loadedKey = saved;
+                if (showSaved) key.setText(saved);
+            }
+        } catch (java.io.IOException | java.security.GeneralSecurityException | RuntimeException failure) {
+            if (!loadedKey.isEmpty() && apiKey().equals(loadedKey)) key.setText("");
+            loadedKey = "";
+            keyStatus.setText("無法讀取已記住的金鑰，請重新貼上。");
+        }
+        refresh();
+    }
+
+    private void rememberKey() {
+        String secret = apiKey();
+        if (!validKey(secret)) return;
+        try {
+            rememberedKey.save(secret);
+            loadedKey = secret;
+            keyStatus.setText("金鑰已加密儲存在手機。");
+        } catch (java.io.IOException | java.security.GeneralSecurityException | RuntimeException failure) {
+            keyStatus.setText("無法儲存金鑰。");
+        }
+        refresh();
+    }
+
+    private void forgetKey() {
+        try {
+            rememberedKey.forget();
+            loadedKey = "";
+            key.setText("");
+            keyStatus.setText("已移除儲存的金鑰。");
+        } catch (java.io.IOException | RuntimeException failure) {
+            keyStatus.setText("無法移除儲存的金鑰。");
+        }
+        refresh();
+    }
+
     boolean canStart() {
         return editingId == null && route() != null && enabled && !preparing && (simulated() || (api != null && validKey(apiKey())));
     }
@@ -418,7 +469,13 @@ final class PickupForm {
         simulation.setVisibility(editing ? View.GONE : View.VISIBLE);
         simulation.setEnabled(edit && !editing);
         key.setEnabled(edit);
-        key.setVisibility(editing || simulated() ? View.GONE : View.VISIBLE);
+        boolean showKey = !editing && !simulated();
+        key.setVisibility(showKey ? View.VISIBLE : View.GONE);
+        remember.setVisibility(showKey ? View.VISIBLE : View.GONE);
+        remember.setEnabled(edit && validKey(apiKey()) && !apiKey().equals(loadedKey));
+        forget.setVisibility(showKey && rememberedKey.exists() ? View.VISIBLE : View.GONE);
+        forget.setEnabled(edit);
+        keyStatus.setVisibility(showKey ? View.VISIBLE : View.GONE);
     }
 
     void prepareArrival(Consumer<Ready> send) {

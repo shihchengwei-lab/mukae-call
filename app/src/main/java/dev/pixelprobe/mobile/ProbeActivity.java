@@ -428,6 +428,7 @@ public final class ProbeActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        pickup.restoreRememberedKey();
         visible = true;
         calls.observe(resultChanged);
         showSummary();

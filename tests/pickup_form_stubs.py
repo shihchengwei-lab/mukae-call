@@ -20,6 +20,8 @@ def form_stubs(directory):
                 public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
                 public android.content.pm.ApplicationInfo getApplicationInfo() { return new android.content.pm.ApplicationInfo(); }
                 public java.io.File getFilesDir() { throw new AssertionError(); }
+                private final java.io.File noBackup = new java.io.File(System.getProperty("java.io.tmpdir"), java.util.UUID.randomUUID().toString());
+                public java.io.File getNoBackupFilesDir() { return noBackup; }
                 private final java.util.Map<String,SharedPreferences> disks=new java.util.HashMap<>();
                 public SharedPreferences getSharedPreferences(String name, int mode) { return disks.computeIfAbsent(name,k->new SharedPreferences()); }
             }

@@ -309,7 +309,7 @@ class PickupCallTests(unittest.TestCase):
                    *[MOBILE / (name + ".java") for name in (
                        "HotelReplyNotes", "WholeCharacters", "LiveDialogue", "OpenAiApi", "PickupConversation",
                        "LivePlayback", "PickupResultStore", "ArrivalSimulation", "ArrivalRoute",
-                       "LiveProgress", "PickupContact", "PickupForm", "StayBook", "ArrivalRoutes", "Stay", "SavedStay", "GuestRomaji", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
+                       "LiveProgress", "PickupContact", "PickupForm", "RememberedKey", "StayBook", "ArrivalRoutes", "Stay", "SavedStay", "GuestRomaji", "CallReports", "DebugKeyInput", "PickupReportDelivery")],
                    *[MOBILE / (name + ".kt") for name in (
                        "PickupCallFlow", "PickupCalls", "AttemptState", "LiveSocket", "LiveSession", "KeyPad", "KeyCall")],
                    *sorted(MOBILE.parent.glob("*.java"))]
